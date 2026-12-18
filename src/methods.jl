@@ -32,7 +32,8 @@ L = V(q) - V(2q̂ - q) + 2⟨q̂ - q, y*(q)⟩, with subgradient 2(y*(q) - y*(2q
 """
 struct SPOPlusDFL <: AbstractDFLMethod end
 _to_device(arr::AbstractArray, ref::AbstractArray) =
-    copyto!(similar(ref, eltype(ref), size(arr)), arr)
+    copyto!(similar(ref, eltype(ref), size(arr)), eltype(ref).(arr))
+_to_device(arr::AbstractArray, ref::Array) = convert(Array{eltype(ref)}, Array(arr))
 """
 dfl_loss(method::AbstractDFLMethod, prob::TwoStageDFLProblem, θ_hat, ξ_real, z_star, λ_star)
 Evaluates the decision-focused loss for predicted scenario θ_hat and dispatches
@@ -244,15 +245,22 @@ StandardFormTwoStageMatrices(
 
 Train with positive log-barrier planning and realized-cost assessment. Use target
 `:h`, `:q`, or `:hq` (joint forecast). Columns are independent batch samples.
+An optional differentiable assessment(Z, Ξ) returns a vector of total realized
+costs, including first-stage costs, for the columns of original decisions and scenarios.
 """
-struct BatchedBarrierDFL <: AbstractDFLMethod
+struct BatchedBarrierDFL{B,F} <: AbstractDFLMethod
     schedule::Vector{Float64}
     target::Symbol
-    backend::Any
+    backend::B
+    assessment::F
 end
+
+BatchedBarrierDFL(schedule, target, backend) =
+    BatchedBarrierDFL(schedule, target, backend, nothing)
 
 BatchedBarrierDFL(;
     schedule::Vector{Float64} = [1e-1, 1e-2],
     target::Symbol = :h,
     backend = CPU(),
-) = BatchedBarrierDFL(schedule, target, backend)
+    assessment = nothing,
+) = BatchedBarrierDFL(schedule, target, backend, assessment)

@@ -20,3 +20,8 @@ using ExaModels, MadNLP, KernelAbstractions
         @test f≈f0 atol=1e-6
     end
 end
+
+include("test_device.jl")
+@testset "Batched assessment and device training on CPU" begin
+    test_device_training(identity, Float64, 1e-5)
+end

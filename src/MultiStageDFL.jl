@@ -47,10 +47,10 @@ import ParametricOptInterface as POI
 import DiffOpt
 import ChainRulesCore
 using ChainRulesCore: NoTangent
-import Flux
+using Flux: Adam, setup, update!, withgradient
 import Clarabel
 using KernelAbstractions: CPU
-using LinearAlgebra: Diagonal, Symmetric, dot, norm
+using LinearAlgebra: Symmetric, cholesky, dot, norm
 using Statistics: mean, std
 using Random: randperm
 export TwoStageDFLProblem,

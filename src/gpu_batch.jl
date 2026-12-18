@@ -6,50 +6,43 @@ Return the full RHS or cost cotangent; `:hq` concatenates them in that order.
 """
 function closed_form_barrier_vjp(
     mats::StandardFormTwoStageMatrices,
-    z_hat::AbstractVector{Float64},
-    y_hat::AbstractVector{Float64},
-    g_z::AbstractVector{Float64},
+    z_hat::AbstractVector{<:AbstractFloat},
+    y_hat::AbstractVector{<:AbstractFloat},
+    g_z::AbstractVector{<:Real},
     μ::Float64,
     target::Symbol,
 )
     n_z = length(z_hat)
     n_y = length(y_hat)
     n_h = size(mats.T, 1)
-    n_b = size(mats.A, 1)
     n_z == length(mats.c) && n_y == length(mats.q_base) && length(g_z) <= n_z || throw(
         DimensionMismatch("primal or cotangent dimensions do not match the planning LP"),
     )
 
     μ > 0 && all(>(0), z_hat) && all(>(0), y_hat) ||
         throw(DomainError(μ, "expected an interior positive-barrier solution"))
-    H_z = Diagonal(μ ./ (z_hat .^ 2))
-    H_y = Diagonal(μ ./ (y_hat .^ 2))
-    K = zeros(Float64, n_z + n_y + n_h + n_b, n_z + n_y + n_h + n_b)
-    K[1:n_z, 1:n_z] .= H_z
-    K[(n_z+1):(n_z+n_y), (n_z+1):(n_z+n_y)] .= H_y
-    K[1:n_z, (n_z+n_y+1):(n_z+n_y+n_h)] .= mats.T'
-    K[(n_z+n_y+1):(n_z+n_y+n_h), 1:n_z] .= mats.T
-    K[(n_z+1):(n_z+n_y), (n_z+n_y+1):(n_z+n_y+n_h)] .= mats.W'
-    K[(n_z+n_y+1):(n_z+n_y+n_h), (n_z+1):(n_z+n_y)] .= mats.W
-    if n_b > 0
-        first_row = (n_z+n_y+n_h+1):(n_z+n_y+n_h+n_b)
-        K[1:n_z, first_row] .= mats.A'
-        K[first_row, 1:n_z] .= mats.A
-    end
+    target in (:h, :q, :hq) || throw(ArgumentError("unknown forecast target $target"))
+    C = _barrier_rows(mats, z_hat)
+    x = vcat(z_hat, y_hat)
+    seed = similar(x)
+    fill!(seed, zero(eltype(x)))
+    seed[1:length(g_z)] .= _to_device(g_z, x)
+    dh, dq = _barrier_block_vjp(C, x, seed, n_z, n_h, μ)
+    target === :h && return dh
+    target === :q && return dq
+    return vcat(dh, dq)
+end
 
-    adj_source = zeros(Float64, size(K, 1))
-    adj_source[1:length(g_z)] .= g_z
-    adjoint = Symmetric(K) \ adj_source
+_barrier_rows(m, ref) = _to_device([m.T m.W; m.A zeros(size(m.A, 1), size(m.W, 2))], ref)
 
-    if target === :h
-        return adjoint[(n_z+n_y+1):(n_z+n_y+n_h)]
-    elseif target === :q
-        return .-adjoint[(n_z+1):(n_z+n_y)]
-    elseif target === :hq
-        return [adjoint[(n_z+n_y+1):(n_z+n_y+n_h)]; -adjoint[(n_z+1):(n_z+n_y)]]
-    else
-        error("Unsupported target :$target; expected :h or :q")
-    end
+function _barrier_block_vjp(C, x, seed, nz, nh, μ)
+    d = x .^ 2 ./ eltype(x)(μ)
+    dg = d .* seed
+    isempty(axes(C, 1)) && return similar(x, 0), -dg[(nz+1):end]
+    CD = C .* transpose(d)
+    v = cholesky(Symmetric(CD * C')) \ (C * dg)
+    u = dg .- d .* (C' * v)
+    return v[1:nh], -u[(nz+1):end]
 end
 
 """
@@ -66,23 +59,24 @@ function batched_barrier_loss(
     Ξ_real::AbstractMatrix,
     μ::Float64,
 )
-    m = mats === nothing ? extract_standard_form(prob; target = method.target) : mats
-    size(Θ_hat, 2) == size(Ξ_real, 2) && size(Θ_hat, 2)>0 || throw(
-        DimensionMismatch("a nonempty batch requires one realized scenario per prediction"),
-    )
-    Θ_cpu = Float64.(Array(Θ_hat))
-    Ξ_cpu = Float64.(Array(Ξ_real))
-    Z_hat, _, _ = solve_batched_barrier(m, Θ_cpu, μ, method.target, method.backend)
-    B = size(Θ_cpu, 2)
-    n_z_orig = length(prob.z_plan)
-    total_cost = sum(
-        solve_assess!(
-            prob,
-            view(Z_hat, 1:n_z_orig, b) + view(m.z_shift, 1:n_z_orig),
-            view(Ξ_cpu, :, b),
-        ) for b = 1:B
-    )
-    return eltype(Θ_hat)(total_cost / B)
+    B = size(Θ_hat, 2)
+    size(Ξ_real, 2) == B && B > 0 ||
+        throw(DimensionMismatch("expected a realized scenario for each forecast"))
+    m = ChainRulesCore.ignore_derivatives() do
+        isnothing(mats) ? extract_standard_form(prob; target = method.target) : mats
+    end
+    nz = length(prob.z_plan)
+    Z = _barrier_decisions(method, m, Θ_hat, μ, nz)
+    if isnothing(method.assessment)
+        return eltype(Θ_hat)(_jump_batch_cost(prob, Z, Ξ_real))
+    end
+    scenarios = ChainRulesCore.ignore_derivatives() do
+        _to_device(Ξ_real, Z)
+    end
+    costs = method.assessment(Z, scenarios)
+    size(costs) == (B,) ||
+        throw(DimensionMismatch("assessment must return one cost per column"))
+    return eltype(Θ_hat)(sum(costs) / B)
 end
 
 """
@@ -142,81 +136,82 @@ end
 """
     solve_batched_barrier(mats, Θ_batch, μ, target, backend)
 
-CPU fallback implementation. Extensions may overload this method for batched
-accelerator backends.
+Solve a batch of canonical barrier LPs. The ExaModels extension returns backend
+arrays when device_output=true. The CPU fallback uses Clarabel.
 """
 function solve_batched_barrier(
     mats::StandardFormTwoStageMatrices,
     Θ_batch::AbstractMatrix,
     μ::Float64,
     target::Symbol,
-    backend,
+    backend;
+    device_output = false,
 )
+    backend isa CPU || throw(
+        ArgumentError(
+            "load ExaModels, MadNLP and the solver package for the requested accelerator",
+        ),
+    )
     return _cpu_fallback_batched_barrier(mats, Θ_batch, μ, target)
 end
 
-function ChainRulesCore.rrule(
-    ::typeof(batched_barrier_loss),
-    method::BatchedBarrierDFL,
-    prob::TwoStageDFLProblem,
-    mats::Union{Nothing,StandardFormTwoStageMatrices},
-    Θ_hat::AbstractMatrix,
-    Ξ_real::AbstractMatrix,
-    μ::Float64,
-)
-    m = mats === nothing ? extract_standard_form(prob; target = method.target) : mats
-    size(Θ_hat, 2) == size(Ξ_real, 2) && size(Θ_hat, 2)>0 || throw(
-        DimensionMismatch("a nonempty batch requires one realized scenario per prediction"),
-    )
-    Θ_cpu = Float64.(Array(Θ_hat))
-    Ξ_cpu = Float64.(Array(Ξ_real))
-    B = size(Θ_cpu, 2)
+# Only JuMP assessment consumes host decisions. Snapshot its parameter duals
+# immediately after each solve because the next column reuses the same model.
+function _jump_batch_cost(prob, Z, Ξ)
+    decisions, scenarios = Array(Z), Array(Ξ)
+    return sum(
+        solve_assess!(prob, view(decisions, :, j), view(scenarios, :, j)) for
+        j in axes(Z, 2)
+    ) / size(Z, 2)
+end
 
-    Z_hat, Y_hat, _ = solve_batched_barrier(m, Θ_cpu, μ, method.target, method.backend)
-
-    # Evaluate outer cost and apply the analytical VJP to each sample separately.
-    n_z = length(prob.z_plan)
-    n_θ, B = size(Θ_cpu)
-    _, _, Hmap, Qmap = _forecast_maps(m, method.target, n_θ)
-    grad_Θ_cpu = zeros(Float64, n_θ, B)
-    total_cost = 0.0
-    for b = 1:B
-        total_cost += solve_assess!(
-            prob,
-            view(Z_hat, 1:n_z, b) + view(m.z_shift, 1:n_z),
-            view(Ξ_cpu, :, b),
-        )
-        g_z = zeros(Float64, size(Z_hat, 1))
-        g_z[1:n_z] .= _assessment_gradient(prob)
-        grad_full = closed_form_barrier_vjp(
-            m,
-            view(Z_hat, :, b),
-            view(Y_hat, :, b),
-            g_z,
-            μ,
-            method.target,
-        )
-        if method.target === :h
-            grad_Θ_cpu[:, b] .= Hmap' * grad_full
-        elseif method.target === :q
-            grad_Θ_cpu[:, b] .= Qmap' * grad_full
-        else
-            nh = length(m.h_base)
-            grad_Θ_cpu[:, b] .= Hmap' * grad_full[1:nh] + Qmap' * grad_full[(nh+1):end]
-        end
+function ChainRulesCore.rrule(::typeof(_jump_batch_cost), prob, Z, Ξ)
+    decisions, scenarios = Array(Z), Array(Ξ)
+    B = size(Z, 2)
+    grad = zeros(Float64, size(Z))
+    cost = 0.0
+    for j in axes(Z, 2)
+        cost += solve_assess!(prob, view(decisions, :, j), view(scenarios, :, j))
+        grad[:, j] .= _assessment_gradient(prob)
     end
-    grad_Θ_cpu ./= B
-    grad_Θ = _to_device(grad_Θ_cpu, Θ_hat)
+    dz = _to_device(grad ./ B, Z)
+    return cost / B, Δ -> (NoTangent(), NoTangent(), eltype(dz)(Δ) .* dz, NoTangent())
+end
 
-    function batched_barrier_pullback(Δy)
+function _barrier_primals(method, m, Θ, μ, nz)
+    z, y, _ =
+        solve_batched_barrier(m, Θ, μ, method.target, method.backend; device_output = true)
+    return z[1:nz, :] .+ _to_device(m.z_shift[1:nz], z), z, y
+end
+
+_barrier_decisions(method, m, Θ, μ, nz) = first(_barrier_primals(method, m, Θ, μ, nz))
+
+function ChainRulesCore.rrule(::typeof(_barrier_decisions), method, m, Θ, μ, nz)
+    Z, z, y = _barrier_primals(method, m, Θ, μ, nz)
+    function decisions_pullback(seed)
+        g = ChainRulesCore.unthunk(seed)
+        # C stacks the coupling rows before the first-stage rows. With
+        # D = diag(x² / μ), eliminate the primal block from the adjoint KKT
+        # system. The SPD solve and forecast pullback use the solver's device.
+        _, _, H, Q = _forecast_maps(m, method.target, size(Θ, 1))
+        C = _barrier_rows(m, z)
+        Hd, Qd = _to_device(H, z), _to_device(Q, z)
+        primal = vcat(z, y)
+        rhs = similar(primal)
+        fill!(rhs, zero(eltype(rhs)))
+        rhs[1:nz, :] .= g
+        gradient = similar(z, size(Θ))
+        nh, ncan = size(m.T)
+        for j in axes(primal, 2)
+            dh, dq = _barrier_block_vjp(C, primal[:, j], rhs[:, j], ncan, nh, μ)
+            gradient[:, j] .= Hd' * dh .+ Qd' * dq
+        end
         return NoTangent(),
         NoTangent(),
         NoTangent(),
-        NoTangent(),
-        Δy .* grad_Θ,
+        _to_device(gradient, Θ),
         NoTangent(),
         NoTangent()
     end
-
-    return eltype(Θ_hat)(total_cost / B), batched_barrier_pullback
+    return Z, decisions_pullback
 end

@@ -1,36 +1,5 @@
-import ParametricOptInterface as POI
-
-function wrap_plan(model, z, y, θ, rows = ConstraintRef[]; c = [1.0])
-    am=Model(HiGHS.Optimizer);
-    set_silent(am)
-    @variable(am, s in Parameter(1.0));
-    @variable(am, d in Parameter(0.0))
-    @variable(am, v>=0);
-    @constraint(am, v>=2s);
-    @objective(am, Min, v)
-    return TwoStageDFLProblem(
-        plan_model = model,
-        z_plan = [z],
-        y_plan = y,
-        θ_plan = θ,
-        h_plan_cons = rows,
-        assess_model = am,
-        z_assess = [s],
-        ξ_assess = [d],
-        first_stage_cost = c,
-    )
-end
-
 @testset "SPO+ with fixed costs and opposite decisions" begin
-    m=Model(()->POI.Optimizer(HiGHS.Optimizer));
-    set_silent(m)
-    @variable(m, z>=0);
-    @variable(m, y[1:2]>=0);
-    @variable(m, q[1:2] in Parameter(1.0))
-    @constraint(m, z==1);
-    @constraint(m, sum(y)==1);
-    @objective(m, Min, 3z+dot(q, y))
-    prob=wrap_plan(m, z, y, q; c = [3.0])
+    prob = spo_fixture()
     f(x) = dfl_loss(SPOPlusDFL(), prob, x, [1.0, 3.0], [], [])
     @test f([1.0, 3.0])≈0
     x=[3.0, 1.0]
@@ -126,25 +95,7 @@ end
 end
 
 @testset "Trajectory support gradient and training" begin
-    m=Model(HiGHS.Optimizer);
-    set_silent(m)
-    @variable(m, z[1:3]>=0);
-    @variable(m, h[1:2] in Parameter(0.0))
-    @constraint(m, z[1]==1)
-    r=@constraint(m, [i=1:2], z[i+1]-z[i]==h[i])
-    @objective(m, Min, z[2]+2z[3])
-    prob=MultiStageDFLProblem(
-        3,
-        m,
-        [[v] for v in z],
-        [[v] for v in h],
-        [ConstraintRef[v] for v in r],
-        Model[],
-        Vector{VariableRef}[],
-        Vector{VariableRef}[],
-        Vector{VariableRef}[],
-        [[0.0] for _ in z],
-    )
+    prob = trajectory_fixture()
     x=[0.3, 0.5];
     f(v) = multistage_fy_loss(prob, v, [1.0, 1.0])
     @test only(Flux.gradient(f, x))≈[2.0, 1.0]

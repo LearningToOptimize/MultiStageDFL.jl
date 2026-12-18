@@ -20,8 +20,25 @@ using JuliaFormatter
 format(["src", "ext", "examples", "test", "docs"])
 ```
 
-On a CUDA compute node, activate an environment containing this package and its
-test dependencies plus CUDA and MadNLPGPU, then run `test/test_cuda.jl`. This
-checks the batched forward value, gradient magnitude and gradient device with
-real device arrays. The CPU suite compares the ExaModels extension with Clarabel
-on a rectangular problem.
+Run the device tests from the repository root in a temporary Julia environment.
+For an NVIDIA compute node use
+
+```sh
+julia -e 'using Pkg; Pkg.activate(; temp=true); Pkg.develop(path="."); Pkg.add(["CUDA","CuMadNLP","ExaModels","MadNLP","Flux","JuMP","HiGHS","ParametricOptInterface","KernelAbstractions"]); include("test/test_cuda.jl")'
+```
+
+For an Apple silicon Mac use Julia 1.13 or later. The isolated environment sets
+private Metal storage so host scalar indexing raises an error.
+
+```sh
+metal_env=$(mktemp -d)
+echo '[Metal]
+default_storage = "private"' > "$metal_env/LocalPreferences.toml"
+julia +1.13 --project="$metal_env" -e 'using Pkg; Pkg.develop(path="."); Pkg.add(["Metal","MtlMadNLP","ExaModels","MadNLP","Flux","JuMP","HiGHS","ParametricOptInterface","KernelAbstractions"]); include("test/test_metal.jl")'
+```
+
+Both scripts disable host scalar indexing and check analytic objectives,
+device-resident primal solutions and adjoints, a host-backed JuMP assessment,
+a device assessment and a Flux optimizer step. The CPU suite runs the same
+fixture and compares the batched ExaModels solver with Clarabel on a rectangular
+problem.

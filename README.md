@@ -15,7 +15,9 @@ Start with the [executable inventory example](docs/src/index.md). The
 [theory](docs/src/theory.md) derives the losses and gradients, and the
 [implementation guide](docs/src/implementation.md) explains parameter maps,
 solver requirements, multi-stage trajectory semantics and optional ExaModels
-batch solves. Dataset generation uses a shared first-stage decision across
+batch solves. Its [GPU training section](docs/src/implementation.md#gpu-training)
+shows how to use a differentiable device assessment with CUDA or Metal.
+Dataset generation uses a shared first-stage decision across
 nearest neighbors.
 
 ```sh

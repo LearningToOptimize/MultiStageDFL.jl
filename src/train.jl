@@ -17,7 +17,7 @@ function train_dfl!(
     mats::Union{Nothing,StandardFormTwoStageMatrices} = nothing,
     verbose::Bool = true,
 )
-    opt_state = Flux.setup(Flux.Adam(Float32(lr)), nn)
+    opt_state = setup(Adam(Float32(lr)), nn)
     n_samples = size(dataset.X, 2)
 
     schedule =
@@ -70,7 +70,7 @@ function train_dfl!(
                     batch_idx = perm[batch_start:min(batch_start+batch_size-1, n_samples)]
                     X_b = dataset.X[:, batch_idx]
 
-                    loss, grads = Flux.withgradient(nn) do model
+                    loss, grads = withgradient(nn) do model
                         Θ_hat = model(X_b)
                         if method isa BatchedBarrierDFL
                             return batched_barrier_loss(
@@ -78,7 +78,7 @@ function train_dfl!(
                                 prob,
                                 mats,
                                 Θ_hat,
-                                view(dataset.Ξ, :, batch_idx),
+                                dataset.Ξ[:, batch_idx],
                                 μ_val,
                             )
                         else
@@ -97,7 +97,7 @@ function train_dfl!(
                         end
                     end
 
-                    Flux.update!(opt_state, nn, grads[1])
+                    update!(opt_state, nn, grads[1])
                     epoch_loss += loss * length(batch_idx)
                 end
 

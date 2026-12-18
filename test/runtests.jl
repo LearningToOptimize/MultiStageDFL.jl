@@ -93,12 +93,15 @@ end
             @constraint(m, [k = 1:3], [ty[k], 1.0, y[k]] in MOI.ExponentialCone())
             @objective(m, Min, dot(c, z) + dot(q_vec, y) - μ * (sum(tz) + sum(ty)))
             optimize!(m)
+            assert_is_solved_and_feasible(m)
             return value.(z), value.(y)
         end
 
         z_star, y_star = solve_barrier_z(h_base, q_base)
         g_z = [1.3, -0.7]
 
+        # Differences of independently optimized decisions amplify solver error as 1/ε.
+        # The analytic joint-cost fixture in test_device.jl checks these signs separately.
         vjp_h_exact = closed_form_barrier_vjp(mats, z_star, y_star, g_z, μ, :h)
         vjp_h_fd =
             fd_gradient(h -> dot(g_z, solve_barrier_z(h, q_base)[1]), h_base; ε = 1e-4)
@@ -111,6 +114,7 @@ end
     end
 end
 
+include("fixtures.jl")
 include("test_training.jl")
 include("test_extension.jl")
 include("test_quality.jl")

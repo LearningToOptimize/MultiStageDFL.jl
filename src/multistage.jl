@@ -141,7 +141,7 @@ function train_multistage_dfl!(
     batch_size::Int = 8,
     verbose::Bool = true,
 )
-    opt_state = Flux.setup(Flux.Adam(Float32(lr)), nn)
+    opt_state = setup(Adam(Float32(lr)), nn)
     n_samples = size(ds.X, 2)
 
     for epoch = 1:epochs
@@ -152,7 +152,7 @@ function train_multistage_dfl!(
             b_idx = perm[start_idx:min(start_idx+batch_size-1, n_samples)]
             X_b = ds.X[:, b_idx]
 
-            loss, grads = Flux.withgradient(nn) do m
+            loss, grads = withgradient(nn) do m
                 H_flat_b = m(X_b) # (n_h * (T - 1), batch)
                 l_b = zero(eltype(H_flat_b))
                 for (col, i) in enumerate(b_idx)
@@ -162,7 +162,7 @@ function train_multistage_dfl!(
                 return l_b / length(b_idx)
             end
 
-            Flux.update!(opt_state, nn, grads[1])
+            update!(opt_state, nn, grads[1])
             total_loss += loss * length(b_idx)
         end
 

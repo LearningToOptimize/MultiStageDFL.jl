@@ -97,12 +97,41 @@ Substitute ``dy=-D_y(dq+W^\top d\nu_h)`` into coupling feasibility to obtain
 ```math
 S=WD_yW^\top+TPT^\top,\qquad J_h=PT^\top S^{-1},\qquad J_q=J_hWD_y .
 ```
-The implementation solves the symmetric adjoint system directly. For an LP a
+The public barrier VJP and batch pullback eliminate the primal block on the planning device. For the
+seed ``r=(g,0)`` padded with zeros for canonical slacks, let ``M=D^{-1}``.
+The first block equation gives ``a=M(r-B^\top v)``. Substitution in
+``Ba=0`` gives ``(BMB^\top)v=BMr``. Positive primal coordinates and full
+row rank of ``B`` make this matrix positive definite, so its Cholesky factor
+determines ``v``. The first coupling components of ``v`` give the RHS
+cotangent and the negative recourse components of ``a`` give the cost
+cotangent. Forming the Schur complement can magnify conditioning problems,
+especially in single precision as the barrier weight decreases.
+
+For an LP a
 stable nondegenerate basis gives a local derivative. Ties can destroy
 differentiability, and quadratic regularization can preserve active-set
 plateaus. Continuation changes the planning layer. Componentwise invexity
 results for a matching barrier-smoothed expected outer objective do not
 automatically apply to realized-cost assessment or to network weights.
+
+### Checking the derivative numerically
+
+A centered difference of two independently solved planning problems has a
+truncation error of order ``ε^2`` at a smooth solution. An absolute error
+``δ`` in either evaluated scalar can add an error of order ``δ/ε`` to the
+difference. The Clarabel fixture in `test/runtests.jl` illustrates this tradeoff.
+On Julia 1.12.5 with Clarabel 0.11.1, increasing the step from
+``10^{-5}`` to ``10^{-4}`` reduced the maximum RHS error from
+``1.73\times10^{-3}`` to ``3.17\times10^{-4}`` and the maximum cost error
+from ``1.67\times10^{-3}`` to ``9.07\times10^{-5}``. Solver and platform
+changes can shift these numbers.
+
+An independent regression uses ``z+y=h`` and equal unit costs. The positive
+barrier solution satisfies ``z=y=h/2`` for every ``μ>0``. Differentiating
+stationarity at this point gives ``∂z/∂h=1/2`` and
+``∂z/∂q=(h/2)^2/(2μ)`` for the recourse unit cost. These identities check the
+sign, scale and averaging of the computed gradients without differencing solver
+outputs.
 
 ### Which stationary-point result applies?
 

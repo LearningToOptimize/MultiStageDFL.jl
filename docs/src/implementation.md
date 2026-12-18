@@ -73,8 +73,7 @@ first-stage coordinates before assessment.
   Each positive schedule entry gets at least one epoch. The default solver runs
   a Clarabel exponential-cone model per column. Loading ExaModels and MadNLP
   activates a joint batch NLP on the requested KernelAbstractions backend. The
-  assessment solves and dense adjoint systems run on the host, and the pullback
-  copies the forecast cotangent to the input device. Full row rank, strict
+  dense Schur-complement adjoint runs on the planning device. Full row rank, strict
   feasibility and a finite attained interior minimum are required.
 - [`predict_policy`](@ref) solves the supplied planning model. For evaluation of
   an unsmoothed decision rule, supply the original LP. [`evaluate_regret`](@ref)
@@ -86,6 +85,41 @@ first-stage coordinates before assessment.
   remaining trajectory with realized inflows. Its metric is a perfect-information
   continuation benchmark. A constant-forecast baseline is reported alongside
   learned forecasts.
+
+## GPU training
+
+Load `ExaModels`, `MadNLP` and the matching solver package. Use `CuMadNLP`
+with `CUDA` on Phoenix or `MtlMadNLP` with `Metal` on Apple silicon (Julia
+1.13 or later). Use `Float32` inputs on Metal. Specify the backend of the
+device data when constructing the method. With the default JuMP assessment,
+the host receives the first-stage decisions, solves each recourse LP and
+returns its parameter sensitivities to the planning device.
+
+For an assessment expressible in differentiable array operations, pass
+`assessment(Z, Ξ)`. Its output is a vector of total realized costs, one per
+column, including the direct first-stage cost. The trainer takes the mean.
+For example, when each column of `Ξ` contains realized unit prices matching
+the original decision rows:
+
+```julia
+using KernelAbstractions
+total_cost(Z, Ξ) = vec(sum(Z .* Ξ; dims = 1))
+method = BatchedBarrierDFL(;
+    backend = get_backend(dataset.X),
+    assessment = total_cost,
+)
+train_dfl!(nn, prob, dataset, method)
+```
+
+Place the network weights and dataset on the same device. The affine forecast
+maps, barrier model evaluation, predicted decisions, assessment arithmetic,
+adjoint matrices and weight updates then use device arrays. Julia constructs
+the model and schedules work from the host, and scalar losses and solver
+status are observed there. For direct inspection, `solve_batched_barrier`
+returns host arrays by default. Set `device_output=true` for backend-native
+primal and objective arrays. Offline labeling, support-loss LPs, DiffOpt and
+evaluation through the user-supplied JuMP models use the host. The package has
+no separate MadIPM or BatchNLPKernels solver dispatch.
 
 ## LearningToOptimize integration
 
