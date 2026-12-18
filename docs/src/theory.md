@@ -76,6 +76,10 @@ For predicted RHS ``u`` and observed RHS ``h`` use the sample loss
 ```math
 L(u,h)=V(u)+\rho(h-u).
 ```
+
+For the original formulation and theoretical analysis of the support surrogate,
+see Hornewall et al. (2026, in preparation).
+
 Take any planning optimizer ``z_u``. Adding feasible recourse vectors for
 ``u-Tz_u`` and ``h-u`` gives a feasible vector for ``h-Tz_u``. Adding two
 optimal recourse vectors therefore gives
