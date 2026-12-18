@@ -13,7 +13,7 @@ Every method operates on the same `TwoStageDFLProblem` definition via custom `Ch
 | Method Type | Formulation | Solver Backend | Key Properties |
 | :--- | :--- | :--- | :--- |
 | **`FenchelYoungDFL()`** | $\mathcal{L}_{\text{FY}}(\hat{h}; \lambda^\star) = V(\hat{h}) - \hat{h}^\top \lambda^\star$ | `HiGHS` (LP) | **Barrier-free.** Convex dual-support surrogate for RHS/demand learning ($\nabla_{\hat{h}} = \lambda^*(\hat{h}) - \lambda^\star$). |
-| **`SPOPlusDFL()`** | $\mathcal{L}_{\text{SPO+}}(\hat{q}; \xi) = \sigma_{\mathcal{F}}(g - 2c, -2\hat{q}) + \dots$ | `HiGHS` (LP) | **Barrier-free.** Convex primal-support surrogate for cost-vector learning ($\nabla_{\hat{q}} = 2(y^\star - y_{\text{SPO+}}^*)$). |
+| **`SPOPlusDFL()`** | $\mathcal{L}_{\text{SPO+}}(\hat{q}; \xi) = -V(2\hat{q}-q)+\langle\hat{q},y^\star\rangle-V(q)$ | `HiGHS` (LP) | **Barrier-free.** Convex primal-support surrogate for cost-vector learning ($\nabla_{\hat{q}} = y^\star-y_{\text{SPO+}}^\star$). |
 | **`SmoothedDFL(...)`** | Quadratic ($\rho \|x\|^2$) or Log-Barrier ($-\mu \sum \log x_j$) with homotopy schedule | `Clarabel` / `Ipopt` + `DiffOpt` | Eliminates zero-gradient plateaus and active-set kinks via continuation schedules ($\mu_1 > \dots > \mu_S$). |
 | **`BatchedBarrierDFL(...)`** | Mini-batch parallel barrier solves + closed-form Schur-complement KKT VJP | `Clarabel` / `ExaModels` + `MadNLP` | GPU-accelerated batched barrier solves with analytical implicit derivatives. |
 | **`ExactDiffOptDFL()`** | Unsmoothed KKT implicit differentiation | `HiGHS` + `DiffOpt` | Baseline behavior matching `ApplicationDrivenLearning.jl`. |

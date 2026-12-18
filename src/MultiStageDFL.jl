@@ -14,6 +14,7 @@ using ParametricOptInterface
 using DiffOpt
 using ChainRulesCore
 using Flux
+using Clarabel
 using KernelAbstractions
 using LinearAlgebra
 using Statistics

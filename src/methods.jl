@@ -27,7 +27,7 @@ struct FenchelYoungDFL <: AbstractDFLMethod end
 """
 SPOPlusDFL()
 Barrier-free convex primal-support surrogate loss for second-stage cost learning:
-L_SPO+(q̂; ξ) = -V(2q̂ - q) + 2⟨q̂, y*⟩ - V(q), with subgradient 2(y* - y*(2q̂ - q)).
+L_SPO+(q̂; ξ) = -V(2q̂ - q) + ⟨q̂, y*⟩ - V(q), with subgradient y* - y*(2q̂ - q).
 """
 struct SPOPlusDFL <: AbstractDFLMethod end
 _to_device(arr::AbstractArray, ref::AbstractArray) = copyto!(similar(ref, eltype(ref), size(arr)), arr)
@@ -80,7 +80,7 @@ q_cpu = Array(q_hat)
 q_true = Array(ξ_real)
 _, y_spo, _, obj_spo = solve_plan!(prob, 2.0 .* q_cpu .- q_true)
 _, y_true, _, obj_true = solve_plan!(prob, q_true)
-return eltype(q_hat)(-obj_spo + 2.0 * dot(q_cpu, y_true) - obj_true)
+return eltype(q_hat)(-obj_spo + dot(q_cpu, y_true) - obj_true)
 end
 function ChainRulesCore.rrule(
 ::typeof(dfl_loss),
@@ -95,8 +95,8 @@ q_cpu = Array(q_hat)
 q_true = Array(ξ_real)
 _, y_spo, _, obj_spo = solve_plan!(prob, 2.0 .* q_cpu .- q_true)
 _, y_true, _, obj_true = solve_plan!(prob, q_true)
-loss_val = eltype(q_hat)(-obj_spo + 2.0 * dot(q_cpu, y_true) - obj_true)
-grad_q = _to_device(2.0 .* (y_true .- y_spo), q_hat)
+loss_val = eltype(q_hat)(-obj_spo + dot(q_cpu, y_true) - obj_true)
+grad_q = _to_device(y_true .- y_spo, q_hat)
 function spo_pullback(Δy)
 return NoTangent(), NoTangent(), NoTangent(), Δy .* grad_q, NoTangent(), NoTangent(), NoTangent()
 end
@@ -142,7 +142,23 @@ struct StandardFormTwoStageMatrices
     W::Matrix{Float64}
     h_base::Vector{Float64}
     q_base::Vector{Float64}
+    h_param_indices::Vector{Int}
+    q_param_indices::Vector{Int}
 end
+
+StandardFormTwoStageMatrices(
+    A::Matrix{Float64},
+    b::Vector{Float64},
+    c::Vector{Float64},
+    T::Matrix{Float64},
+    W::Matrix{Float64},
+    h_base::Vector{Float64},
+    q_base::Vector{Float64},
+) = StandardFormTwoStageMatrices(
+    A, b, c, T, W, h_base, q_base,
+    collect(eachindex(h_base)),
+    collect(eachindex(q_base)),
+)
 
 struct BatchedBarrierDFL <: AbstractDFLMethod
     schedule::Vector{Float64}

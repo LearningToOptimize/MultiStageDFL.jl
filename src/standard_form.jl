@@ -24,7 +24,7 @@ function extract_standard_form(prob::TwoStageDFLProblem; target::Symbol = :h)
 
     # Collect all linear constraints
     first_rows = Tuple{Vector{Float64}, Float64, Float64}[]   # (row_z, rhs, slack_sign)
-    second_rows = Tuple{Vector{Float64}, Vector{Float64}, Float64, Float64}[] # (row_z, row_y, rhs, slack_sign)
+    second_rows = Tuple{Vector{Float64}, Vector{Float64}, Float64, Float64, Bool}[] # (row_z, row_y, rhs, slack_sign, parameterized)
 
     for (F, S) in JuMP.list_of_constraint_types(m)
         F == JuMP.AffExpr || continue
@@ -54,7 +54,8 @@ function extract_standard_form(prob::TwoStageDFLProblem; target::Symbol = :h)
             end
 
             if any(!iszero, ry)
-                push!(second_rows, (rz, ry, rhs_val, slack_sign))
+                parameterized = θ_offset != 0.0
+                push!(second_rows, (rz, ry, rhs_val, slack_sign, parameterized))
             elseif any(!iszero, rz)
                 push!(first_rows, (rz, rhs_val, slack_sign))
             end
@@ -72,7 +73,7 @@ function extract_standard_form(prob::TwoStageDFLProblem; target::Symbol = :h)
         if JuMP.has_upper_bound(v)
             rz = zeros(Float64, n_z_orig)
             ry = zeros(Float64, n_y_orig); ry[i] = 1.0
-            push!(second_rows, (rz, ry, JuMP.upper_bound(v), 1.0))
+            push!(second_rows, (rz, ry, JuMP.upper_bound(v), 1.0, false))
         end
     end
 
@@ -105,16 +106,21 @@ function extract_standard_form(prob::TwoStageDFLProblem; target::Symbol = :h)
     W_mat = zeros(Float64, length(second_rows), n_y_orig + n_y_slacks)
     T_mat = zeros(Float64, length(second_rows), length(c_vec))
     h_vec = zeros(Float64, length(second_rows))
+    h_param_indices = Int[]
     ys_col = n_y_orig + 1
-    for (idx, (rz, ry, rhs_v, s_sign)) in enumerate(second_rows)
+    for (idx, (rz, ry, rhs_v, s_sign, parameterized)) in enumerate(second_rows)
         T_mat[idx, 1:n_z_orig] .= rz
         W_mat[idx, 1:n_y_orig] .= ry
         h_vec[idx] = rhs_v
+        parameterized && push!(h_param_indices, idx)
         if s_sign != 0.0
             W_mat[idx, ys_col] = s_sign
             ys_col += 1
         end
     end
 
-    return StandardFormTwoStageMatrices(A_mat, b_vec, c_vec, T_mat, W_mat, h_vec, q_vec)
+    return StandardFormTwoStageMatrices(
+        A_mat, b_vec, c_vec, T_mat, W_mat, h_vec, q_vec,
+        h_param_indices, Int[],
+    )
 end
