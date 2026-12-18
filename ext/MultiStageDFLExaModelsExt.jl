@@ -18,8 +18,8 @@ function solve_batched_exa_barrier(
     m2, n2 = size(mats.W)
     B = size(Θ_batch, 2)
 
-    μ > 0 || throw(DomainError(μ,"expected positive barrier weight"))
-    h0,q0,H,Q = MultiStageDFL._forecast_maps(mats,target,size(Θ_batch,1))
+    μ > 0 || throw(DomainError(μ, "expected positive barrier weight"))
+    h0, q0, H, Q = MultiStageDFL._forecast_maps(mats, target, size(Θ_batch, 1))
     H_batch = h0 .+ H*Θ_batch
     Q_batch = q0 .+ Q*Θ_batch
 
@@ -34,13 +34,14 @@ function solve_batched_exa_barrier(
 
     core, _ = ExaModels.add_obj(
         core,
-        (c_data[j] * z[j, b] - μ * log(z[j, b])
-         for (j, b) in Iterators.product(1:n1, 1:B)),
+        (c_data[j] * z[j, b] - μ * log(z[j, b]) for (j, b) in Iterators.product(1:n1, 1:B)),
     )
     core, _ = ExaModels.add_obj(
         core,
-        (q_data[k, b] * y[k, b] - μ * log(y[k, b])
-         for (k, b) in Iterators.product(1:n2, 1:B)),
+        (
+            q_data[k, b] * y[k, b] - μ * log(y[k, b]) for
+            (k, b) in Iterators.product(1:n2, 1:B)
+        ),
     )
 
     if m1 > 0
@@ -48,8 +49,10 @@ function solve_batched_exa_barrier(
         core, A_data = ExaModels.add_par(core, repeat(reshape(mats.A, m1, n1, 1), 1, 1, B))
         core, _ = ExaModels.add_con(
             core,
-            (ExaModels.exa_sum(j -> A_data[i, j, b] * z[j, b], 1:n1) - b_data[i]
-             for (i, b) in Iterators.product(1:m1, 1:B));
+            (
+                ExaModels.exa_sum(j -> A_data[i, j, b] * z[j, b], 1:n1) - b_data[i] for
+                (i, b) in Iterators.product(1:m1, 1:B)
+            );
             lcon = 0.0,
             ucon = 0.0,
         )
@@ -57,23 +60,26 @@ function solve_batched_exa_barrier(
 
     core, _ = ExaModels.add_con(
         core,
-        (ExaModels.exa_sum(k -> W_data[i, k, b] * y[k, b], 1:n2) +
-         ExaModels.exa_sum(j -> T_data[i, j, b] * z[j, b], 1:n1) - h_data[i, b]
-         for (i, b) in Iterators.product(1:m2, 1:B));
+        (
+            ExaModels.exa_sum(k -> W_data[i, k, b] * y[k, b], 1:n2) +
+            ExaModels.exa_sum(j -> T_data[i, j, b] * z[j, b], 1:n1) - h_data[i, b] for
+            (i, b) in Iterators.product(1:m2, 1:B)
+        );
         lcon = 0.0,
         ucon = 0.0,
     )
 
     model = ExaModels.ExaModel(core)
     res = MadNLP.madnlp(model; print_level = MadNLP.ERROR)
-    res.status in (MadNLP.SOLVE_SUCCEEDED,MadNLP.SOLVED_TO_ACCEPTABLE_LEVEL) || error("MadNLP barrier solve failed: $(res.status)")
+    res.status in (MadNLP.SOLVE_SUCCEEDED, MadNLP.SOLVED_TO_ACCEPTABLE_LEVEL) ||
+        error("MadNLP barrier solve failed: $(res.status)")
     z_sol = Array(ExaModels.solution(res, z))
     y_sol = Array(ExaModels.solution(res, y))
     objective_values = [
-        mats.objective_constant + dot(mats.c, view(z_sol, :, b) + mats.z_shift) +
+        mats.objective_constant +
+        dot(mats.c, view(z_sol, :, b) + mats.z_shift) +
         dot(view(Q_batch, :, b), view(y_sol, :, b) + mats.y_shift) -
-        μ * (sum(log, view(z_sol, :, b)) + sum(log, view(y_sol, :, b)))
-        for b in 1:B
+        μ * (sum(log, view(z_sol, :, b)) + sum(log, view(y_sol, :, b))) for b = 1:B
     ]
     return z_sol, y_sol, objective_values
 end

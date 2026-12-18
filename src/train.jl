@@ -13,28 +13,36 @@ function train_dfl!(
     epochs::Int = 80,
     lr::Real = 1e-3,
     batch_size::Int = 1,
-    reg_param::Union{Nothing, JuMP.VariableRef, Base.RefValue{Float64}} = nothing,
-    mats::Union{Nothing, StandardFormTwoStageMatrices} = nothing,
+    reg_param::Union{Nothing,JuMP.VariableRef,Base.RefValue{Float64}} = nothing,
+    mats::Union{Nothing,StandardFormTwoStageMatrices} = nothing,
     verbose::Bool = true,
 )
     opt_state = Flux.setup(Flux.Adam(Float32(lr)), nn)
     n_samples = size(dataset.X, 2)
 
-    schedule = (method isa SmoothedDFL || method isa BatchedBarrierDFL) ? method.schedule : [0.0]
-    epochs>0 && batch_size>0 && n_samples>0 || throw(ArgumentError("positive epochs, batch size and sample count required"))
-    all(M -> size(M,2)==n_samples,(dataset.Ξ,dataset.Z_star,dataset.Λ_star)) || throw(DimensionMismatch("dataset columns"))
+    schedule =
+        (method isa SmoothedDFL || method isa BatchedBarrierDFL) ? method.schedule : [0.0]
+    epochs>0 && batch_size>0 && n_samples>0 ||
+        throw(ArgumentError("positive epochs, batch size and sample count required"))
+    all(M -> size(M, 2)==n_samples, (dataset.Ξ, dataset.Z_star, dataset.Λ_star)) ||
+        throw(DimensionMismatch("dataset columns"))
     if method isa Union{SmoothedDFL,BatchedBarrierDFL}
-        !isempty(schedule) && all(x->isfinite(x) && x>0,schedule) || throw(ArgumentError("expected positive finite continuation parameters"))
-        epochs >= length(schedule) || throw(ArgumentError("each continuation stage requires an epoch"))
+        !isempty(schedule) && all(x->isfinite(x) && x>0, schedule) ||
+            throw(ArgumentError("expected positive finite continuation parameters"))
+        epochs >= length(schedule) ||
+            throw(ArgumentError("each continuation stage requires an epoch"))
     end
     if method isa BatchedBarrierDFL && isnothing(mats)
-        mats=extract_standard_form(prob;target=method.target)
+        mats=extract_standard_form(prob; target = method.target)
     end
     if method isa SmoothedDFL
-        method.regularizer in (:quadratic,:log_barrier) || throw(ArgumentError("unknown regularizer"))
-        method.regularizer == :log_barrier && !(reg_param isa JuMP.VariableRef) && throw(ArgumentError("supply the parameter of a log-barrier planning objective"))
+        method.regularizer in (:quadratic, :log_barrier) ||
+            throw(ArgumentError("unknown regularizer"))
+        method.regularizer == :log_barrier &&
+            !(reg_param isa JuMP.VariableRef) &&
+            throw(ArgumentError("supply the parameter of a log-barrier planning objective"))
     end
-    vars = [prob.z_plan;prob.y_plan]
+    vars = [prob.z_plan; prob.y_plan]
     automatic_qp = method isa SmoothedDFL && !(reg_param isa JuMP.VariableRef)
     if automatic_qp
         base_obj = objective_function(prob.plan_model)
@@ -44,63 +52,66 @@ function train_dfl!(
     end
     current_epoch = 0
     try
-    for (stage, μ_val) in enumerate(schedule)
-        if method isa SmoothedDFL && reg_param isa JuMP.VariableRef
-            JuMP.set_parameter_value(reg_param,Float64(μ_val))
-        elseif automatic_qp
-            @objective(prob.plan_model, Min, base_obj + μ_val * sum(v^2 for v in vars))
-            reg_param isa Base.RefValue && (reg_param[]=μ_val)
-        end
-        stage_epochs = div(epochs,length(schedule)) + (stage <= rem(epochs,length(schedule)))
-        for _ in 1:stage_epochs
-            current_epoch += 1
-            perm = randperm(n_samples)
-            epoch_loss = 0.0f0
+        for (stage, μ_val) in enumerate(schedule)
+            if method isa SmoothedDFL && reg_param isa JuMP.VariableRef
+                JuMP.set_parameter_value(reg_param, Float64(μ_val))
+            elseif automatic_qp
+                @objective(prob.plan_model, Min, base_obj + μ_val * sum(v^2 for v in vars))
+                reg_param isa Base.RefValue && (reg_param[]=μ_val)
+            end
+            stage_epochs =
+                div(epochs, length(schedule)) + (stage <= rem(epochs, length(schedule)))
+            for _ = 1:stage_epochs
+                current_epoch += 1
+                perm = randperm(n_samples)
+                epoch_loss = 0.0f0
 
-            for batch_start in 1:batch_size:n_samples
-                batch_idx = perm[batch_start:min(batch_start + batch_size - 1, n_samples)]
-                X_b = dataset.X[:, batch_idx]
+                for batch_start = 1:batch_size:n_samples
+                    batch_idx = perm[batch_start:min(batch_start+batch_size-1, n_samples)]
+                    X_b = dataset.X[:, batch_idx]
 
-                loss, grads = Flux.withgradient(nn) do model
-                    Θ_hat = model(X_b)
-                    if method isa BatchedBarrierDFL
-                        return batched_barrier_loss(
-                            method,
-                            prob,
-                            mats,
-                            Θ_hat,
-                            view(dataset.Ξ, :, batch_idx),
-                            μ_val,
-                        )
-                    else
-                        total_l = zero(eltype(Θ_hat))
-                        for (col, sample_i) in enumerate(batch_idx)
-                            total_l += dfl_loss(
+                    loss, grads = Flux.withgradient(nn) do model
+                        Θ_hat = model(X_b)
+                        if method isa BatchedBarrierDFL
+                            return batched_barrier_loss(
                                 method,
                                 prob,
-                                view(Θ_hat, :, col),
-                                view(dataset.Ξ, :, sample_i),
-                                view(dataset.Z_star, :, sample_i),
-                                view(dataset.Λ_star, :, sample_i),
+                                mats,
+                                Θ_hat,
+                                view(dataset.Ξ, :, batch_idx),
+                                μ_val,
                             )
+                        else
+                            total_l = zero(eltype(Θ_hat))
+                            for (col, sample_i) in enumerate(batch_idx)
+                                total_l += dfl_loss(
+                                    method,
+                                    prob,
+                                    view(Θ_hat, :, col),
+                                    view(dataset.Ξ, :, sample_i),
+                                    view(dataset.Z_star, :, sample_i),
+                                    view(dataset.Λ_star, :, sample_i),
+                                )
+                            end
+                            return total_l / length(batch_idx)
                         end
-                        return total_l / length(batch_idx)
                     end
+
+                    Flux.update!(opt_state, nn, grads[1])
+                    epoch_loss += loss * length(batch_idx)
                 end
 
-                Flux.update!(opt_state, nn, grads[1])
-                epoch_loss += loss * length(batch_idx)
-            end
-
-            if verbose && (current_epoch % 20 == 0 || current_epoch == 1)
-                println("Epoch $current_epoch/$epochs | Loss: $(round(epoch_loss / n_samples, digits=4))")
+                if verbose && (current_epoch % 20 == 0 || current_epoch == 1)
+                    println(
+                        "Epoch $current_epoch/$epochs | Loss: $(round(epoch_loss / n_samples, digits=4))",
+                    )
+                end
             end
         end
-    end
 
     finally
         if automatic_qp && isnothing(reg_param)
-            JuMP.set_objective_function(prob.plan_model,base_obj)
+            JuMP.set_objective_function(prob.plan_model, base_obj)
         end
     end
     return nn
@@ -129,22 +140,23 @@ function evaluate_regret(
     nn,
     prob::TwoStageDFLProblem,
     X_test::AbstractMatrix,
-    eval_scenarios::AbstractArray{<:Real, 4},
+    eval_scenarios::AbstractArray{<:Real,4},
     oracle_costs::AbstractMatrix{<:Real},
 )
     _, batch_size, n_batches, n_test = size(eval_scenarios)
     regrets = zeros(Float64, n_test)
 
-    for ctx in 1:n_test
+    for ctx = 1:n_test
         z_hat = predict_policy(nn, prob, view(X_test, :, ctx))
         ctx_reg = 0.0
-        for b in 1:n_batches
+        for b = 1:n_batches
             F_hat = mean(
-                solve_assess!(prob, z_hat, view(eval_scenarios, :, s, b, ctx))
-                for s in 1:batch_size
+                solve_assess!(prob, z_hat, view(eval_scenarios, :, s, b, ctx)) for
+                s = 1:batch_size
             )
             F_star = oracle_costs[b, ctx]
-            iszero(F_star) && throw(DomainError(F_star,"relative regret requires a nonzero oracle cost"))
+            iszero(F_star) &&
+                throw(DomainError(F_star, "relative regret requires a nonzero oracle cost"))
             ctx_reg += 100.0 * (F_hat - F_star) / abs(F_star)
         end
         regrets[ctx] = ctx_reg / n_batches

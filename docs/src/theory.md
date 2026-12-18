@@ -104,6 +104,25 @@ plateaus. Continuation changes the planning layer. Componentwise invexity
 results for a matching barrier-smoothed expected outer objective do not
 automatically apply to realized-cost assessment or to network weights.
 
+### Which stationary-point result applies?
+
+For a smooth *expected* assessment with the same first-stage barrier and
+coupling matrix as the synthetic planner, subtract the two first-stage
+stationarity expressions at the synthetic solution. The common cost and
+barrier gradient cancel. The outer gradient then has the form
+``g=T^\top d+A^\top e``, for a difference of recourse multipliers ``d`` and
+an equality multiplier ``e``. If the full RHS gradient vanishes,
+``J_h^\top g=S^{-1}TPg=0``. Because ``AP=0``, this implies
+``g^\top Pg=d^\top TPg=0``. The positive semidefinite projected inverse
+Hessian therefore gives ``Pg=0``: the outer gradient vanishes in all feasible
+first-stage directions. Convexity gives global optimality in decision space.
+Full row rank of ``W`` suffices for the same implication from the full cost
+gradient, using ``J_q^\top=D_yW^\top J_h^\top``. The reverse implication
+follows because both Jacobians have columns tangent to ``Az=b``.
+This argument requires interior, differentiable recourse and admissible free
+variation of the entire forecast block. A restricted affine map or neural
+output map introduces an additional Jacobian that can lose directions.
+
 ## Multiple stages
 
 Stack the transitions ``W_tz_t+T_tz_{t-1}=h_t`` in one trajectory LP. Its dual
@@ -113,3 +132,12 @@ The supporting inequality applied to the stacked RHS gives the stage subgradient
 column order. Offline neighbors supply averages of full-information trajectory
 sensitivities. Nonanticipative decisions must be shared across paths with the
 same observed history. The deterministic trajectory loss imposes no such constraints.
+
+## Model boundaries
+
+Convex conic programs with attained strong duality admit a similar value-support
+argument. Their barriers have cone-specific Hessians. The equality-form solver
+and adjoint here use an orthant log barrier. Integer recourse can have a duality
+gap and nonlinear coupling changes the first-stage sensitivity. A relaxation
+dual is a label for its relaxation. These extensions require separate modeling,
+derivations and implementations.

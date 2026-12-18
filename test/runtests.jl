@@ -8,8 +8,10 @@ Random.seed!(123)
 function fd_gradient(f, x::Vector{Float64}; ε::Float64 = 1e-6)
     g = zeros(Float64, length(x))
     for i in eachindex(x)
-        xp = copy(x); xp[i] += ε
-        xm = copy(x); xm[i] -= ε
+        xp = copy(x);
+        xp[i] += ε
+        xm = copy(x);
+        xm[i] -= ε
         g[i] = (f(xp) - f(xm)) / (2ε)
     end
     return g
@@ -23,7 +25,7 @@ end
         @variable(plan_m, z[1:2] >= 0)
         @variable(plan_m, y[1:2] >= 0)
         @variable(plan_m, h_hat[1:2] in Parameter(1.0))
-        @constraint(plan_m, dem[j = 1:2], y[j] + z[j] >= h_hat[j])
+        @constraint(plan_m, dem[j=1:2], y[j] + z[j] >= h_hat[j])
         @constraint(plan_m, sum(z) <= 3.0)
         @objective(plan_m, Min, 2.0 * z[1] + 3.0 * z[2] + 10.0 * y[1] + 12.0 * y[2])
 
@@ -36,9 +38,15 @@ end
         @objective(assess_m, Min, 10.0 * y_a[1] + 12.0 * y_a[2])
 
         prob = TwoStageDFLProblem(
-            plan_model = plan_m, z_plan = z, y_plan = y, θ_plan = h_hat,
-            h_plan_cons = dem, assess_model = assess_m, z_assess = z_a,
-            ξ_assess = h_r, first_stage_cost = [2.0, 3.0],
+            plan_model = plan_m,
+            z_plan = z,
+            y_plan = y,
+            θ_plan = h_hat,
+            h_plan_cons = dem,
+            assess_model = assess_m,
+            z_assess = z_a,
+            ξ_assess = h_r,
+            first_stage_cost = [2.0, 3.0],
         )
 
         h_test = [1.2, 2.5]
@@ -46,11 +54,17 @@ end
         dummy_ξ = [1.0, 1.0]
         dummy_z = [1.0, 1.0]
 
-        _, grads = Flux.withgradient(h -> dfl_loss(FenchelYoungDFL(), prob, h, dummy_ξ, dummy_z, λ_target), h_test)
+        _, grads = Flux.withgradient(
+            h -> dfl_loss(FenchelYoungDFL(), prob, h, dummy_ξ, dummy_z, λ_target),
+            h_test,
+        )
         g_ad = grads[1]
-        g_fd = fd_gradient(h -> dfl_loss(FenchelYoungDFL(), prob, h, dummy_ξ, dummy_z, λ_target), h_test)
+        g_fd = fd_gradient(
+            h -> dfl_loss(FenchelYoungDFL(), prob, h, dummy_ξ, dummy_z, λ_target),
+            h_test,
+        )
 
-        @test g_ad ≈ [6,6]
+        @test g_ad ≈ [6, 6]
         @test isapprox(g_ad, g_fd; atol = 1e-5)
     end
 
@@ -86,11 +100,13 @@ end
         g_z = [1.3, -0.7]
 
         vjp_h_exact = closed_form_barrier_vjp(mats, z_star, y_star, g_z, μ, :h)
-        vjp_h_fd = fd_gradient(h -> dot(g_z, solve_barrier_z(h, q_base)[1]), h_base; ε = 1e-4)
+        vjp_h_fd =
+            fd_gradient(h -> dot(g_z, solve_barrier_z(h, q_base)[1]), h_base; ε = 1e-4)
         @test isapprox(vjp_h_exact, vjp_h_fd; atol = 2e-3)
 
         vjp_q_exact = closed_form_barrier_vjp(mats, z_star, y_star, g_z, μ, :q)
-        vjp_q_fd = fd_gradient(q -> dot(g_z, solve_barrier_z(h_base, q)[1]), q_base; ε = 1e-4)
+        vjp_q_fd =
+            fd_gradient(q -> dot(g_z, solve_barrier_z(h_base, q)[1]), q_base; ε = 1e-4)
         @test isapprox(vjp_q_exact, vjp_q_fd; atol = 2e-3)
     end
 end

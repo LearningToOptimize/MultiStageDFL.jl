@@ -19,3 +19,9 @@ and JET. Format Julia sources with JuliaFormatter 2 and the repository configura
 using JuliaFormatter
 format(["src", "ext", "examples", "test", "docs"])
 ```
+
+On a CUDA compute node, activate an environment containing this package and its
+test dependencies plus CUDA and MadNLPGPU, then run `test/test_cuda.jl`. This
+checks the batched forward value, gradient magnitude and gradient device with
+real device arrays. The CPU suite compares the ExaModels extension with Clarabel
+on a rectangular problem.

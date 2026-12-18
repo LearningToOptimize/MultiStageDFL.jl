@@ -17,18 +17,19 @@ function closed_form_barrier_vjp(
     n_h = size(mats.T, 1)
     n_b = size(mats.A, 1)
 
-    μ > 0 && all(>(0),z_hat) && all(>(0),y_hat) || throw(DomainError(μ,"expected an interior positive-barrier solution"))
+    μ > 0 && all(>(0), z_hat) && all(>(0), y_hat) ||
+        throw(DomainError(μ, "expected an interior positive-barrier solution"))
     H_z = Diagonal(μ ./ (z_hat .^ 2))
     H_y = Diagonal(μ ./ (y_hat .^ 2))
     K = zeros(Float64, n_z + n_y + n_h + n_b, n_z + n_y + n_h + n_b)
     K[1:n_z, 1:n_z] .= H_z
-    K[n_z + 1:n_z + n_y, n_z + 1:n_z + n_y] .= H_y
-    K[1:n_z, n_z + n_y + 1:n_z + n_y + n_h] .= mats.T'
-    K[n_z + n_y + 1:n_z + n_y + n_h, 1:n_z] .= mats.T
-    K[n_z + 1:n_z + n_y, n_z + n_y + 1:n_z + n_y + n_h] .= mats.W'
-    K[n_z + n_y + 1:n_z + n_y + n_h, n_z + 1:n_z + n_y] .= mats.W
+    K[(n_z+1):(n_z+n_y), (n_z+1):(n_z+n_y)] .= H_y
+    K[1:n_z, (n_z+n_y+1):(n_z+n_y+n_h)] .= mats.T'
+    K[(n_z+n_y+1):(n_z+n_y+n_h), 1:n_z] .= mats.T
+    K[(n_z+1):(n_z+n_y), (n_z+n_y+1):(n_z+n_y+n_h)] .= mats.W'
+    K[(n_z+n_y+1):(n_z+n_y+n_h), (n_z+1):(n_z+n_y)] .= mats.W
     if n_b > 0
-        first_row = n_z + n_y + n_h + 1:n_z + n_y + n_h + n_b
+        first_row = (n_z+n_y+n_h+1):(n_z+n_y+n_h+n_b)
         K[1:n_z, first_row] .= mats.A'
         K[first_row, 1:n_z] .= mats.A
     end
@@ -38,11 +39,11 @@ function closed_form_barrier_vjp(
     adjoint = Symmetric(K) \ adj_source
 
     if target === :h
-        return adjoint[n_z + n_y + 1:n_z + n_y + n_h]
+        return adjoint[(n_z+n_y+1):(n_z+n_y+n_h)]
     elseif target === :q
-        return .-adjoint[n_z + 1:n_z + n_y]
+        return .-adjoint[(n_z+1):(n_z+n_y)]
     elseif target === :hq
-        return [adjoint[n_z+n_y+1:n_z+n_y+n_h]; -adjoint[n_z+1:n_z+n_y]]
+        return [adjoint[(n_z+n_y+1):(n_z+n_y+n_h)]; -adjoint[(n_z+1):(n_z+n_y)]]
     else
         error("Unsupported target :$target; expected :h or :q")
     end
@@ -57,7 +58,7 @@ using `solve_batched_barrier`, and backpropagates through `closed_form_barrier_v
 function batched_barrier_loss(
     method::BatchedBarrierDFL,
     prob::TwoStageDFLProblem,
-    mats::Union{Nothing, StandardFormTwoStageMatrices},
+    mats::Union{Nothing,StandardFormTwoStageMatrices},
     Θ_hat::AbstractMatrix,
     Ξ_real::AbstractMatrix,
     μ::Float64,
@@ -68,7 +69,13 @@ function batched_barrier_loss(
     Z_hat, _, _ = solve_batched_barrier(m, Θ_cpu, μ, method.target, method.backend)
     B = size(Θ_cpu, 2)
     n_z_orig = length(prob.z_plan)
-    total_cost = sum(solve_assess!(prob, view(Z_hat, 1:n_z_orig, b) + view(m.z_shift,1:n_z_orig), view(Ξ_cpu, :, b)) for b in 1:B)
+    total_cost = sum(
+        solve_assess!(
+            prob,
+            view(Z_hat, 1:n_z_orig, b) + view(m.z_shift, 1:n_z_orig),
+            view(Ξ_cpu, :, b),
+        ) for b = 1:B
+    )
     return eltype(Θ_hat)(total_cost / B)
 end
 
@@ -92,9 +99,9 @@ function _cpu_fallback_batched_barrier(
     Y_hat = zeros(Float64, n_y, B)
     objective_values = zeros(Float64, B)
 
-    μ > 0 || throw(DomainError(μ,"expected positive barrier weight"))
-    h0,q0,H,Q = _forecast_maps(mats,target,size(Θ_cpu,1))
-    for b in 1:B
+    μ > 0 || throw(DomainError(μ, "expected positive barrier weight"))
+    h0, q0, H, Q = _forecast_maps(mats, target, size(Θ_cpu, 1))
+    for b = 1:B
         model = Model(Clarabel.Optimizer)
         set_silent(model)
         @variable(model, z[1:n_z] >= 0)
@@ -106,8 +113,8 @@ function _cpu_fallback_batched_barrier(
             @constraint(model, mats.A * z .== mats.b)
         end
 
-        h = h0 + H * Θ_cpu[:,b]
-        q = q0 + Q * Θ_cpu[:,b]
+        h = h0 + H * Θ_cpu[:, b]
+        q = q0 + Q * Θ_cpu[:, b]
         @constraint(model, mats.W * y + mats.T * z .== h)
         @constraint(model, [j = 1:n_z], [tz[j], 1.0, z[j]] in MOI.ExponentialCone())
         @constraint(model, [k = 1:n_y], [ty[k], 1.0, y[k]] in MOI.ExponentialCone())
@@ -116,7 +123,11 @@ function _cpu_fallback_batched_barrier(
         _solve_checked!(model)
         Z_hat[:, b] .= value.(z)
         Y_hat[:, b] .= value.(y)
-        objective_values[b] = objective_value(model) + mats.objective_constant + dot(mats.c,mats.z_shift) + dot(q,mats.y_shift)
+        objective_values[b] =
+            objective_value(model) +
+            mats.objective_constant +
+            dot(mats.c, mats.z_shift) +
+            dot(q, mats.y_shift)
     end
 
     return Z_hat, Y_hat, objective_values
@@ -142,7 +153,7 @@ function ChainRulesCore.rrule(
     ::typeof(batched_barrier_loss),
     method::BatchedBarrierDFL,
     prob::TwoStageDFLProblem,
-    mats::Union{Nothing, StandardFormTwoStageMatrices},
+    mats::Union{Nothing,StandardFormTwoStageMatrices},
     Θ_hat::AbstractMatrix,
     Ξ_real::AbstractMatrix,
     μ::Float64,
@@ -157,11 +168,15 @@ function ChainRulesCore.rrule(
     # Evaluate outer cost and apply the analytical VJP to each sample separately.
     n_z = length(prob.z_plan)
     n_θ, B = size(Θ_cpu)
-    _, _, Hmap,Qmap = _forecast_maps(m,method.target,n_θ)
+    _, _, Hmap, Qmap = _forecast_maps(m, method.target, n_θ)
     grad_Θ_cpu = zeros(Float64, n_θ, B)
     total_cost = 0.0
-    for b in 1:B
-        total_cost += solve_assess!(prob, view(Z_hat, 1:n_z, b) + view(m.z_shift,1:n_z), view(Ξ_cpu, :, b))
+    for b = 1:B
+        total_cost += solve_assess!(
+            prob,
+            view(Z_hat, 1:n_z, b) + view(m.z_shift, 1:n_z),
+            view(Ξ_cpu, :, b),
+        )
         g_z = zeros(Float64, size(Z_hat, 1))
         g_z[1:n_z] .= _assessment_gradient(prob)
         grad_full = closed_form_barrier_vjp(
@@ -173,19 +188,25 @@ function ChainRulesCore.rrule(
             method.target,
         )
         if method.target === :h
-            grad_Θ_cpu[:,b] .= Hmap' * grad_full
+            grad_Θ_cpu[:, b] .= Hmap' * grad_full
         elseif method.target === :q
-            grad_Θ_cpu[:,b] .= Qmap' * grad_full
+            grad_Θ_cpu[:, b] .= Qmap' * grad_full
         else
             nh = length(m.h_base)
-            grad_Θ_cpu[:,b] .= Hmap' * grad_full[1:nh] + Qmap' * grad_full[nh+1:end]
+            grad_Θ_cpu[:, b] .= Hmap' * grad_full[1:nh] + Qmap' * grad_full[(nh+1):end]
         end
     end
     grad_Θ_cpu ./= B
     grad_Θ = _to_device(grad_Θ_cpu, Θ_hat)
 
     function batched_barrier_pullback(Δy)
-        return NoTangent(), NoTangent(), NoTangent(), NoTangent(), Δy .* grad_Θ, NoTangent(), NoTangent()
+        return NoTangent(),
+        NoTangent(),
+        NoTangent(),
+        NoTangent(),
+        Δy .* grad_Θ,
+        NoTangent(),
+        NoTangent()
     end
 
     return eltype(Θ_hat)(total_cost / B), batched_barrier_pullback

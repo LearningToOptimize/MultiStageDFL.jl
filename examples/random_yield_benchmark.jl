@@ -20,8 +20,8 @@ const β_reg = randn(3, 5)
 function sample_yield_data(n_samples)
     X = randn(3, n_samples)
     Y_list = Vector{Matrix{Float64}}(undef, n_samples)
-    for s in 1:n_samples
-        logits = [α_reg[r] + 4.0 * dot(β_reg[:, r], X[:, s]) for r in 1:5]
+    for s = 1:n_samples
+        logits = [α_reg[r] + 4.0 * dot(β_reg[:, r], X[:, s]) for r = 1:5]
         probs = exp.(logits .- maximum(logits))
         probs ./= sum(probs)
         regime = findfirst(cumsum(probs) .>= rand())
@@ -68,19 +68,39 @@ set_silent(assess_m)
 @objective(assess_m, Min, 2.0 * sum(v_a) + 50.0 * sum(sp_a) + 0.1 * sum(sm_a))
 
 prob_yield = TwoStageDFLProblem(
-    plan_model = plan_m, z_plan = z_plan, y_plan = y_all, θ_plan = q_hat,
-    assess_model = assess_m, z_assess = z_assess, ξ_assess = vec(Y_param),
+    plan_model = plan_m,
+    z_plan = z_plan,
+    y_plan = y_all,
+    θ_plan = q_hat,
+    assess_model = assess_m,
+    z_assess = z_assess,
+    ξ_assess = vec(Y_param),
     first_stage_cost = ones(n_prod),
 )
 
 Ξ_train = hcat([vec(Y_s) for Y_s in Y_train]...)
-dataset_yield = SolverLabeledDataset(X_train_std, Ξ_train, zeros(Float32, n_prod, N_train), zeros(Float32, 0, N_train))
+dataset_yield = SolverLabeledDataset(
+    X_train_std,
+    Ξ_train,
+    zeros(Float32, n_prod, N_train),
+    zeros(Float32, 0, N_train),
+)
 
 pos_map(t) = 0.5f0 .* (t .+ sqrt.(t .^ 2 .+ 4.0f0))
-nn_yield = Chain(Dense(3 => 128, gelu), Dense(128 => 128, gelu), Dense(128 => 128, gelu), Dense(128 => 20), pos_map)
+nn_yield = Chain(
+    Dense(3 => 128, gelu),
+    Dense(128 => 128, gelu),
+    Dense(128 => 128, gelu),
+    Dense(128 => 20),
+    pos_map,
+)
 
 train_dfl!(
-    nn_yield, prob_yield, dataset_yield,
+    nn_yield,
+    prob_yield,
+    dataset_yield,
     BatchedBarrierDFL(schedule = [1.0, 0.1, 0.01], target = :q);
-    epochs = 80, lr = 1e-3, batch_size = 10,
+    epochs = 80,
+    lr = 1e-3,
+    batch_size = 10,
 )

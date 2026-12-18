@@ -1,16 +1,23 @@
 using Documenter
 using MultiStageDFL
 makedocs(
-sitename = "MultiStageDFL.jl",
-modules = [MultiStageDFL],
-checkdocs = :exports,
-format = Documenter.HTML(edit_link="main",prettyurls = get(ENV, "CI", nothing) == "true"),
-pages = [
-"Home" => "index.md",
-"API Reference" => "api.md",
-"Mathematical Theory" => "theory.md",
-"Architecture & Implementation" => "implementation.md",
-],
+    sitename = "MultiStageDFL.jl",
+    modules = [MultiStageDFL],
+    checkdocs = :exports,
+    format = Documenter.HTML(
+        edit_link = "main",
+        prettyurls = get(ENV, "CI", nothing) == "true",
+    ),
+    pages = [
+        "Home" => "index.md",
+        "API Reference" => "api.md",
+        "Mathematical Theory" => "theory.md",
+        "Architecture & Implementation" => "implementation.md",
+    ],
 )
 
-deploydocs(; repo="github.com/LearningToOptimize/MultiStageDFL.jl", devbranch="main",push_preview=true)
+deploydocs(;
+    repo = "github.com/LearningToOptimize/MultiStageDFL.jl",
+    devbranch = "main",
+    push_preview = true,
+)
