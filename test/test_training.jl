@@ -37,7 +37,7 @@ end
     train_dfl!(nn,prob,ds,SmoothedDFL(:quadratic;schedule=[0.1,0.01]);epochs=2,batch_size=2,verbose=false)
     @test only(predict_policy(nn,prob,[1f0])) < only(before)
     @test coefficient(objective_function(m),z)≈1
-    @test coefficient(objective_function(m),z,z)≈0.01
+    @test objective_function(m) isa AffExpr
     @test_throws DimensionMismatch solve_plan!(prob,[])
 end
 

@@ -4,7 +4,7 @@ makedocs(
 sitename = "MultiStageDFL.jl",
 modules = [MultiStageDFL],
 checkdocs = :exports,
-format = Documenter.HTML(prettyurls = get(ENV, "CI", nothing) == "true"),
+format = Documenter.HTML(edit_link="main",prettyurls = get(ENV, "CI", nothing) == "true"),
 pages = [
 "Home" => "index.md",
 "API Reference" => "api.md",

@@ -64,3 +64,24 @@ jobs:
             include("examples/run_all_benchmarks.jl")
           '
 
+  l2o:
+    name: LearningToOptimize integration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: LearningToOptimize/LearningToOptimize.jl
+          path: upstream
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+      - uses: julia-actions/cache@v3
+      - name: Exercise the parameter iterator
+        shell: julia --color=yes {0}
+        run: |
+          using Pkg
+          Pkg.activate(; temp=true)
+          Pkg.develop([PackageSpec(path=pwd()), PackageSpec(path="upstream/lib/L2OCore"), PackageSpec(path="upstream")])
+          Pkg.add(["JuMP","HiGHS"])
+          include("test/test_l2o.jl")

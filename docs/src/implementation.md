@@ -65,7 +65,7 @@ first-stage coordinates before assessment.
   sensitivity of each planning parameter. Gradients require a differentiable local
   solution selection and solver support for that model.
 - For quadratic continuation, `train_dfl!` can add the squared norm of the
-  listed variables to the original planning objective. A `Ref` denotes the
+  listed variables to the original planning objective, restoring that objective on exit when no regularization parameter is supplied. A `Ref` denotes the
   coefficient already present in a quadratic objective. A JuMP `reg_param`
   instead updates a regularizer built into the user's model. Supply such a
   parameter for a custom `:log_barrier` objective.

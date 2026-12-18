@@ -43,6 +43,7 @@ function train_dfl!(
         end
     end
     current_epoch = 0
+    try
     for (stage, μ_val) in enumerate(schedule)
         if method isa SmoothedDFL && reg_param isa JuMP.VariableRef
             JuMP.set_parameter_value(reg_param,Float64(μ_val))
@@ -97,6 +98,11 @@ function train_dfl!(
         end
     end
 
+    finally
+        if automatic_qp && isnothing(reg_param)
+            JuMP.set_objective_function(prob.plan_model,base_obj)
+        end
+    end
     return nn
 end
 
