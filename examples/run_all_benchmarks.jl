@@ -1,8 +1,11 @@
 # ==============================================================================
 # Unified Table 1 Benchmark Runner for MultiStageDFL.jl
 # ==============================================================================
-# Run from package root:
+# Run full benchmark locally:
 #   julia --project=. examples/run_all_benchmarks.jl
+#
+# Run fast CI smoke test:
+#   DFL_SMOKE_TEST=true julia --project=. examples/run_all_benchmarks.jl
 
 using MultiStageDFL
 using JuMP, HiGHS, Clarabel, DiffOpt, Flux
@@ -10,10 +13,16 @@ using Random, Statistics, LinearAlgebra, Printf
 
 Random.seed!(1)
 
-const N_TRAIN = 100
-const N_TEST = 30
-const N_BATCHES = 5
-const BATCH_SIZE = 100
+const SMOKE_TEST = get(ENV, "DFL_SMOKE_TEST", "false") == "true"
+const N_TRAIN = SMOKE_TEST ? 20 : 100
+const N_TEST = SMOKE_TEST ? 5 : 30
+const N_BATCHES = SMOKE_TEST ? 2 : 5
+const BATCH_SIZE = SMOKE_TEST ? 20 : 100
+const EPOCHS = SMOKE_TEST ? 3 : 80
+
+if SMOKE_TEST
+    println("[CI Smoke Mode] Running with N_TRAIN=$N_TRAIN, N_TEST=$N_TEST, EPOCHS=$EPOCHS")
+end
 
 make_mlp(in_dim::Int, out_dim::Int; out_act = softplus) = Chain(
     Dense(in_dim => 128, gelu),
@@ -60,16 +69,16 @@ function setup_resource_allocation()
     X_tr_s, X_te_s = standardize(X_tr, X_te)
 
     function build_prob(smoothed::Bool)
-        pm = smoothed ? DiffOpt.quadratic_diff_model(Clarabel.Optimizer) : DiffOpt.diff_model(HiGHS.Optimizer)
+        pm = smoothed ? DiffOpt.conic_diff_model(HiGHS.Optimizer) : DiffOpt.diff_model(HiGHS.Optimizer)
         set_silent(pm)
         @variable(pm, z[1:n_res] >= 0)
         @variable(pm, v[1:n_res, 1:n_cls] >= 0)
         @variable(pm, u[1:n_cls] >= 0)
         @variable(pm, d_hat[1:n_cls] in Parameter(20.0))
-        @variable(pm, ρ in Parameter(0.0))
+        ρ = Ref(1.0)
         @constraint(pm, [i = 1:n_res], sum(v[i, j] for j in 1:n_cls) <= γ_yield[i] * z[i])
-        @constraint(pm, dem[j = 1:n_cls], u[j] + sum(a_serv[i, j] * v[i, j] for i in 1:n_res) >= d_hat[j])
-        reg = smoothed ? ρ * (sum(z .^ 2) + sum(v .^ 2) + sum(u .^ 2)) : 0.0
+        @constraint(pm, dem[j = 1:n_cls], u[j] + sum(a_serv[i, j] * v[i, j] for i in 1:n_res) - d_hat[j] >= 0.0)
+        reg = smoothed ? ρ[] * (sum(z .^ 2) + sum(v .^ 2) + sum(u .^ 2)) : 0.0
         @objective(pm, Min, dot(c_res, z) + dot(p_unmet, u) + reg)
 
         am = Model(HiGHS.Optimizer)
@@ -90,7 +99,6 @@ function setup_resource_allocation()
         ), ρ
     end
 
-    # Oracle Monte Carlo batches
     eval_scen = zeros(n_cls, BATCH_SIZE, N_BATCHES, N_TEST)
     oracle_costs = zeros(N_BATCHES, N_TEST)
     om = Model(HiGHS.Optimizer)
@@ -140,17 +148,17 @@ function setup_shipment_h()
     X_tr_s, X_te_s = standardize(X_tr, X_te)
 
     function build_prob(smoothed::Bool)
-        pm = smoothed ? DiffOpt.quadratic_diff_model(Clarabel.Optimizer) : DiffOpt.diff_model(HiGHS.Optimizer)
+        pm = smoothed ? DiffOpt.conic_diff_model(HiGHS.Optimizer) : DiffOpt.diff_model(HiGHS.Optimizer)
         set_silent(pm)
         @variable(pm, z[1:n_wh] >= 0)
         @variable(pm, e[1:n_wh] >= 0)
         @variable(pm, v[1:n_wh, 1:n_loc] >= 0)
         @variable(pm, h_hat[1:n_loc] in Parameter(50.0))
-        @variable(pm, ρ in Parameter(0.0))
-        @constraint(pm, dem[j = 1:n_loc], sum(v[i, j] for i in 1:n_wh) >= h_hat[j])
+        ρ = Ref(1.0)
+        @constraint(pm, dem[j = 1:n_loc], sum(v[i, j] for i in 1:n_wh) - h_hat[j] >= 0.0)
         @constraint(pm, [i = 1:n_wh], sum(v[i, j] for j in 1:n_loc) <= z[i] + e[i])
         base = 5.0 * sum(z) + 100.0 * sum(e) + sum(c_ship[i, j] * v[i, j] for i in 1:n_wh, j in 1:n_loc)
-        reg = smoothed ? ρ * (sum(z .^ 2) + sum(e .^ 2) + sum(v .^ 2)) : 0.0
+        reg = smoothed ? ρ[] * (sum(z .^ 2) + sum(e .^ 2) + sum(v .^ 2)) : 0.0
         @objective(pm, Min, base + reg)
 
         am = Model(HiGHS.Optimizer)
@@ -208,12 +216,12 @@ for (bname, setup_fn) in [
     build_prob, X_tr_s, D_tr, X_te_s, eval_scen, oracle_costs, out_dim = setup_fn()
 
     prob_lp, _ = build_prob(false)
-    ds = build_labeled_dataset(prob_lp, X_tr_s, D_tr; k = 5)
+    ds = build_labeled_dataset(prob_lp, X_tr_s, D_tr; k = min(5, N_TRAIN))
 
     # 1. Fenchel-Young (Barrier-Free LP)
     Random.seed!(42)
     nn_fy = make_mlp(3, out_dim)
-    t_fy = @elapsed train_dfl!(nn_fy, prob_lp, ds, FenchelYoungDFL(); epochs = 80, lr = 1e-3, verbose = false)
+    t_fy = @elapsed train_dfl!(nn_fy, prob_lp, ds, FenchelYoungDFL(); epochs = EPOCHS, lr = 1e-3, verbose = false)
     reg_fy, se_fy = evaluate_regret(nn_fy, prob_lp, X_te_s, eval_scen, oracle_costs)
     results[("Fenchel-Young / h (LP)", bname)] = @sprintf("%.3f (%.3f) [%.1fs]", reg_fy, se_fy, t_fy)
 
@@ -224,19 +232,18 @@ for (bname, setup_fn) in [
     t_qp = @elapsed train_dfl!(
         nn_qp, prob_qp, ds,
         SmoothedDFL(:quadratic; schedule = [1.0, 0.1, 0.01]);
-        epochs = 80, lr = 1e-3, reg_param = ρ_p, verbose = false,
+        epochs = EPOCHS, lr = 1e-3, reg_param = ρ_p, verbose = false,
     )
     reg_qp, se_qp = evaluate_regret(nn_qp, prob_lp, X_te_s, eval_scen, oracle_costs)
-    results[("Quadratic / h (Homotopy)", bname)] = @sprintf("%.3f (%.3f) [%.1fs]", reg_qp, se_qp, t_qp)
-
-    # 3. Batched Barrier / QP (Mini-batch = 10)
-    Random.seed!(42)
-    nn_bb = make_mlp(3, out_dim)
-    t_bb = @elapsed train_dfl!(
-        nn_bb, prob_qp, ds,
-        BatchedBarrierDFL(schedule = [1.0, 0.1, 0.01], target = :h);
-        epochs = 80, lr = 1e-3, batch_size = 10, reg_param = ρ_p, verbose = false,
-    )
+results[("Quadratic / h (Homotopy)", bname)] = @sprintf("%.3f (%.3f) [%.1fs]", reg_qp, se_qp, t_qp)
+# 3. Batched Barrier / QP (Mini-batch = 10)
+Random.seed!(42)
+nn_bb = make_mlp(3, out_dim)
+t_bb = @elapsed train_dfl!(
+nn_bb, prob_qp, ds,
+BatchedBarrierDFL(schedule = [1.0, 0.1, 0.01], target = :h);
+epochs = EPOCHS, lr = 1e-3, batch_size = min(10, N_TRAIN), reg_param = ρ_p, verbose = false,
+)
 reg_bb, se_bb = evaluate_regret(nn_bb, prob_lp, X_te_s, eval_scen, oracle_costs)
 results[("Batched Barrier / h", bname)] = @sprintf("%.3f (%.3f) [%.1fs]", reg_bb, se_bb, t_bb)
 end

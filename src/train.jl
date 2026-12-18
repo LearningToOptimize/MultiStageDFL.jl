@@ -1,3 +1,10 @@
+"""
+    train_dfl!(nn, prob, dataset, method; epochs = 80, lr = 1e-3, batch_size = 1, reg_param = nothing, mats = nothing, verbose = true)
+
+Trains a `Flux` neural network `nn` (on CPU or GPU) on `dataset` using `method`.
+When `method` is `SmoothedDFL` or `BatchedBarrierDFL`, automatically steps through
+the continuation schedule `method.schedule`.
+"""
 function train_dfl!(
     nn,
     prob::TwoStageDFLProblem,
@@ -6,29 +13,26 @@ function train_dfl!(
     epochs::Int = 80,
     lr::Real = 1e-3,
     batch_size::Int = 1,
-    reg_param::Union{Nothing, JuMP.VariableRef} = nothing,
+    reg_param::Union{Nothing, JuMP.VariableRef, Base.RefValue{Float64}} = nothing,
     mats::Union{Nothing, StandardFormTwoStageMatrices} = nothing,
     verbose::Bool = true,
 )
     opt_state = Flux.setup(Flux.Adam(Float32(lr)), nn)
     n_samples = size(dataset.X, 2)
 
-    schedule = if method isa SmoothedDFL
-        method.schedule
-    elseif method isa BatchedBarrierDFL
-        method.schedule
-    else
-        [0.0]
-    end
+    schedule = (method isa SmoothedDFL || method isa BatchedBarrierDFL) ? method.schedule : [0.0]
     epochs_per_stage = max(1, cld(epochs, length(schedule)))
 
     current_epoch = 0
     for μ_val in schedule
-        if reg_param !== nothing
+        if reg_param isa JuMP.VariableRef
             JuMP.set_parameter_value(reg_param, Float64(μ_val))
-        end
-        if method isa BatchedBarrierDFL
-            method.μ_current = Float64(μ_val)
+        elseif reg_param isa Base.RefValue{Float64}
+            reg_param[] = Float64(μ_val)
+            obj_fn = JuMP.objective_function(prob.plan_model)
+            aff_part = obj_fn isa JuMP.QuadExpr ? obj_fn.aff : JuMP.AffExpr(0.0)
+            all_vars = vcat(prob.z_plan, prob.y_plan)
+            JuMP.@objective(prob.plan_model, Min, aff_part + Float64(μ_val) * sum(v^2 for v in all_vars))
         end
 
         for _ in 1:epochs_per_stage
@@ -45,7 +49,14 @@ function train_dfl!(
                 loss, grads = Flux.withgradient(nn) do model
                     Θ_hat = model(X_b)
                     if method isa BatchedBarrierDFL
-                        return batched_dfl_loss(method, prob, Θ_hat, dataset.Ξ[:, batch_idx], mats)
+                        return batched_barrier_loss(
+                            method,
+                            prob,
+                            mats,
+                            Θ_hat,
+                            view(dataset.Ξ, :, batch_idx),
+                            μ_val,
+                        )
                     else
                         total_l = zero(eltype(Θ_hat))
                         for (col, sample_i) in enumerate(batch_idx)
@@ -75,25 +86,37 @@ function train_dfl!(
     return nn
 end
 
+"""
+    predict_policy(nn, prob::TwoStageDFLProblem, x::AbstractVector)
+
+Predicts a synthetic scenario `θ̂ = nn(x)` and solves `prob.plan_model` to return
+the induced first-stage policy `ẑ`.
+"""
 function predict_policy(nn, prob::TwoStageDFLProblem, x::AbstractVector)
     θ_hat = Array(nn(reshape(x, :, 1)))[:, 1]
     z_hat, _, _, _ = solve_plan!(prob, θ_hat)
     return z_hat
 end
 
+"""
+    evaluate_regret(nn, prob::TwoStageDFLProblem, X_test, eval_scenarios, oracle_costs)
+
+Computes mean Monte Carlo test relative regret (%) and standard error across
+`eval_scenarios` (`n_scen × batch_size × n_batches × n_test`) against precomputed
+extensive-form `oracle_costs` (`n_batches × n_test`).
+"""
 function evaluate_regret(
     nn,
     prob::TwoStageDFLProblem,
-    X_test_std::AbstractMatrix,
-    eval_scenarios::Array{Float64, 4},
-    oracle_costs::Matrix{Float64},
+    X_test::AbstractMatrix,
+    eval_scenarios::AbstractArray{<:Real, 4},
+    oracle_costs::AbstractMatrix{<:Real},
 )
-    n_test = size(X_test_std, 2)
-    _, batch_size, n_batches, _ = size(eval_scenarios)
-    regrets = Float64[]
+    _, batch_size, n_batches, n_test = size(eval_scenarios)
+    regrets = zeros(Float64, n_test)
 
     for ctx in 1:n_test
-        z_hat = predict_policy(nn, prob, view(X_test_std, :, ctx))
+        z_hat = predict_policy(nn, prob, view(X_test, :, ctx))
         ctx_reg = 0.0
         for b in 1:n_batches
             F_hat = mean(
@@ -103,7 +126,8 @@ function evaluate_regret(
             F_star = oracle_costs[b, ctx]
             ctx_reg += 100.0 * (F_hat - F_star) / abs(F_star)
         end
-        push!(regrets, ctx_reg / n_batches)
+        regrets[ctx] = ctx_reg / n_batches
     end
-    return mean(regrets), std(regrets) / sqrt(length(regrets))
+
+    return mean(regrets), std(regrets) / sqrt(n_test)
 end

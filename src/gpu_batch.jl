@@ -121,3 +121,64 @@ function ChainRulesCore.rrule(
     end
     return mean_loss, batched_pullback
 end
+
+"""
+    batched_barrier_loss(method::BatchedBarrierDFL, prob, mats, Θ_hat, Ξ_real, μ)
+
+Evaluates the mean downstream cost across a mini-batch of `B` predicted scenarios `Θ_hat`
+using `solve_batched_barrier`, and backpropagates through `closed_form_barrier_vjp`.
+"""
+function batched_barrier_loss(
+    method::BatchedBarrierDFL,
+    prob::TwoStageDFLProblem,
+    mats::Union{Nothing, StandardFormTwoStageMatrices},
+    Θ_hat::AbstractMatrix,
+    Ξ_real::AbstractMatrix,
+    μ::Float64,
+)
+    m = mats === nothing ? extract_standard_form(prob; target = method.target) : mats
+    Θ_cpu = Float64.(Array(Θ_hat))
+    Ξ_cpu = Float64.(Array(Ξ_real))
+    Z_hat, _, _ = solve_batched_barrier(m, Θ_cpu, μ, method.target, method.backend)
+    B = size(Θ_cpu, 2)
+    total_cost = sum(solve_assess!(prob, view(Z_hat, :, b), view(Ξ_cpu, :, b)) for b in 1:B)
+    return eltype(Θ_hat)(total_cost / B)
+end
+
+function ChainRulesCore.rrule(
+    ::typeof(batched_barrier_loss),
+    method::BatchedBarrierDFL,
+    prob::TwoStageDFLProblem,
+    mats::Union{Nothing, StandardFormTwoStageMatrices},
+    Θ_hat::AbstractMatrix,
+    Ξ_real::AbstractMatrix,
+    μ::Float64,
+)
+    m = mats === nothing ? extract_standard_form(prob; target = method.target) : mats
+    Θ_cpu = Float64.(Array(Θ_hat))
+    Ξ_cpu = Float64.(Array(Ξ_real))
+    B = size(Θ_cpu, 2)
+
+    Z_hat, Y_hat, _ = solve_batched_barrier(m, Θ_cpu, μ, method.target, method.backend)
+
+    # Evaluate outer cost & extract ∂Ĝ/∂z for each sample in the batch
+    n_z_orig = length(prob.z_plan)
+    G_z = zeros(Float64, size(Z_hat))
+    total_cost = 0.0
+    for b in 1:B
+        total_cost += solve_assess!(prob, view(Z_hat, 1:n_z_orig, b), view(Ξ_cpu, :, b))
+        for i in 1:n_z_orig
+            G_z[i, b] = JuMP.dual(JuMP.ParameterRef(prob.z_assess[i]))
+        end
+    end
+
+    # Analytical Schur-complement VJP (Proposition 2, Equations 35-40)
+    grad_Θ_cpu = closed_form_barrier_vjp(m, Z_hat, Y_hat, G_z, μ; target = method.target) ./ B
+    grad_Θ = _to_device(grad_Θ_cpu, Θ_hat)
+
+    function batched_barrier_pullback(Δy)
+        return NoTangent(), NoTangent(), NoTangent(), NoTangent(), Δy .* grad_Θ, NoTangent(), NoTangent()
+    end
+
+    return eltype(Θ_hat)(total_cost / B), batched_barrier_pullback
+end
