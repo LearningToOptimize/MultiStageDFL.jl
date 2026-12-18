@@ -89,7 +89,7 @@ first-stage coordinates before assessment.
 ## GPU training
 
 Load `ExaModels`, `MadNLP` and the matching solver package. Use `CuMadNLP`
-with `CUDA` on Phoenix or `MtlMadNLP` with `Metal` on Apple silicon (Julia
+with `CUDA` on NVIDIA GPUs or `MtlMadNLP` with `Metal` on Apple silicon (Julia
 1.13 or later). Use `Float32` inputs on Metal. Specify the backend of the
 device data when constructing the method. With the default JuMP assessment,
 the host receives the first-stage decisions, solves each recourse LP and
