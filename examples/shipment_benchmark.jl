@@ -48,21 +48,21 @@ X_test_std = Float32.((X_test .- μ_X) ./ σ_X)
 
 # 2. Helper to build TwoStageDFLProblem with optional Quadratic Regularizer
 function build_shipment_problem(; smoothed::Bool = false)
-    plan_m = smoothed ? DiffOpt.quadratic_diff_model(Clarabel.Optimizer) : DiffOpt.diff_model(HiGHS.Optimizer)
+    plan_m = smoothed ? DiffOpt.conic_diff_model(Clarabel.Optimizer) : DiffOpt.diff_model(HiGHS.Optimizer)
     set_silent(plan_m)
 
     @variable(plan_m, z_plan[1:n_wh] >= 0)
     @variable(plan_m, e_plan[1:n_wh] >= 0)
     @variable(plan_m, v_plan[1:n_wh, 1:n_loc] >= 0)
     @variable(plan_m, h_hat[1:n_loc] in Parameter(50.0))
-    @variable(plan_m, ρ in Parameter(0.0))
+    ρ = Ref(1.0)
 
     @constraint(plan_m, dem_con[j = 1:n_loc], sum(v_plan[i, j] for i in 1:n_wh) >= h_hat[j])
     @constraint(plan_m, [i = 1:n_wh], sum(v_plan[i, j] for j in 1:n_loc) <= z_plan[i] + e_plan[i])
 
     base_obj = 5.0 * sum(z_plan) + 100.0 * sum(e_plan) +
                sum(c_ship[i, j] * v_plan[i, j] for i in 1:n_wh, j in 1:n_loc)
-    reg_term = smoothed ? ρ * (sum(z_plan .^ 2) + sum(e_plan .^ 2) + sum(v_plan .^ 2)) : 0.0
+    reg_term = smoothed ? ρ[] * (sum(z_plan .^ 2) + sum(e_plan .^ 2) + sum(v_plan .^ 2)) : 0.0
     @objective(plan_m, Min, base_obj + reg_term)
 
     # Assess model (always unsmoothed exact recourse)
@@ -102,7 +102,7 @@ set_silent(oracle_m)
 @variable(oracle_m, v_o[1:batch_size, 1:n_wh, 1:n_loc] >= 0)
 @constraint(oracle_m, o_dem[s = 1:batch_size, j = 1:n_loc], sum(v_o[s, i, j] for i in 1:n_wh) >= 0.0)
 @constraint(oracle_m, [s = 1:batch_size, i = 1:n_wh], sum(v_o[s, i, j] for j in 1:n_loc) <= z_o[i] + e_o[s, i])
-@objective(oracle_m, Min, 5.0 * sum(z_o) + (1.0 / batch_size) * sum(100.0 * e_o[s, i] + c_ship[i, j] * v_o[s, i, j] for s in 1:batch_size, i in 1:n_wh, j in 1:n_loc))
+@objective(oracle_m, Min, 5.0 * sum(z_o) + (1.0 / batch_size) * (100.0 * sum(e_o) + sum(c_ship[i, j] * v_o[s, i, j] for s in 1:batch_size, i in 1:n_wh, j in 1:n_loc)))
 
 for ctx in 1:N_test, b in 1:n_batches
     D_b = sample_demands(repeat(X_test[:, ctx:ctx], 1, batch_size))

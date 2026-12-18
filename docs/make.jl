@@ -12,3 +12,5 @@ pages = [
 "Architecture & Implementation" => "implementation.md",
 ],
 )
+
+deploydocs(; repo="github.com/LearningToOptimize/MultiStageDFL.jl", devbranch="main",push_preview=true)

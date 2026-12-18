@@ -1,18 +1,40 @@
+# MultiStageDFL.jl
 
-MultiStageDFL.jl
+MultiStageDFL trains a scenario generator through a JuMP planning model. The
+[mathematical foundations](theory.md) derive the training losses and adjoints.
+The [implementation guide](implementation.md) specifies model, solver, label
+and batching conventions. The [API reference](api.md) lists the public functions.
 
-Decision-Focused Learning (DFL) for Contextual Two-Stage and Multi-Stage Stochastic Programming.
-MultiStageDFL.jl bridges deep neural network scenario generators (Flux.jl, ChainRulesCore.jl) with mathematical programming solvers (JuMP.jl, ParametricOptInterface.jl, HiGHS.jl, Clarabel.jl, DiffOpt.jl, and ExaModels.jl / MadNLP.jl on GPU).
+## A two-scenario inventory decision
 
-Package Highlights
+The first-stage capacity costs two per unit and unmet demand costs three.
+Both contexts below use the same two neighbors. Their shared optimal capacity
+is one half.
 
--Single-Scenario Policy Realizability: Neural networks predict a single decision-optimal synthetic scenario per context rather than expanding exponential scenario trees.
--Barrier-Free Convex Surrogate Losses: Implements Fenchel–Young dual-support losses (for right-hand-side / demand learning) and SPO⁺ primal-support losses (for cost-vector learning), requiring only standard LP solves (HiGHS) during training.
--Interior-Point & Quadratic Smoothing: Implements log-barrier and quadratic regularizations with continuation (homotopy) schedules and closed-form Schur-complement KKT derivatives.
--Telescopic Multi-Stage Extension (T >= 3): Extends support-function DFL across multiple decision stages via rolled-out trajectory duals.
--GPU-Compatible Batched Execution: Preserves device array types (CuArray) across custom reverse-mode rules and supports parallel mini-batch barrier solves via ExaModels.jl and MadNLP.jl.
+```@example inventory
+using MultiStageDFL, JuMP, HiGHS
+plan = Model(HiGHS.Optimizer)
+set_silent(plan)
+@variable(plan, 0 <= z <= 1)
+@variable(plan, y >= 0)
+@variable(plan, h in Parameter(0.0))
+demand = @constraint(plan, z + y >= h)
+@objective(plan, Min, 2z + 3y)
 
-Contents
+assess = Model(HiGHS.Optimizer)
+set_silent(assess)
+@variable(assess, capacity in Parameter(0.0))
+@variable(assess, realized in Parameter(0.0))
+@variable(assess, shortage >= 0)
+@constraint(assess, capacity + shortage >= realized)
+@objective(assess, Min, 3shortage)
 
--Mathematical Theory: Single-scenario realizability, invexity of barrier-smoothed decision loss, support-function convex surrogates, and multi-stage extensions.
--Architecture & Implementation: How ParametricOptInterface, ChainRulesCore, closed-form KKT Jacobians, and ExaModels extensions map equations to code.
+problem = TwoStageDFLProblem(;
+    plan_model=plan, z_plan=[z], y_plan=[y], θ_plan=[h], h_plan_cons=[demand],
+    assess_model=assess, z_assess=[capacity], ξ_assess=[realized], first_stage_cost=[2.0],
+)
+data = build_labeled_dataset(problem, Float32[0 1], [0.5 2.0]; k=2)
+@assert all(==(0.5), data.Z_star)
+@assert all(==(2.0), data.Λ_star)
+data.Z_star
+```

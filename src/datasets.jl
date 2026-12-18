@@ -21,29 +21,35 @@ X::AbstractMatrix,
 Ξ::AbstractMatrix;
 k::Int = 1,
 )
-X_cpu = Array(X)
-Ξ_cpu = Array(Ξ)
-n_samples = size(X_cpu, 2)
-n_z = length(prob.z_plan)
-n_h = length(prob.h_plan_cons)
-Z_star = zeros(Float32, n_z, n_samples)
-Λ_star = zeros(Float32, n_h, n_samples)
-for i in 1:n_samples
-dists = [norm(X_cpu[:, i] - X_cpu[:, j]) for j in 1:n_samples]
-nbrs = partialsortperm(dists, 1:min(k, n_samples))
-z_acc = zeros(Float64, n_z)
-λ_acc = zeros(Float64, n_h)
-for nbr in nbrs
-z_v, _, λ_v, _ = solve_plan!(prob, Ξ_cpu[:, nbr])
-z_acc .+= z_v
-if !isempty(λ_v)
-λ_acc .+= λ_v
-end
-end
-Z_star[:, i] .= Float32.(z_acc ./ length(nbrs))
-if n_h > 0
-Λ_star[:, i] .= Float32.(λ_acc ./ length(nbrs))
-end
-end
-return SolverLabeledDataset(X, Ξ, Z_star, Λ_star)
+    X_cpu, Ξ_cpu = Array(X), Array(Ξ)
+    N = size(X,2)
+    k > 0 && N > 0 || throw(ArgumentError("k and sample count must be positive"))
+    size(Ξ) == (length(prob.θ_plan),N) || throw(DimensionMismatch("expected one planning scenario per context"))
+    m = extract_standard_form(prob; target=:hq)
+    h0,q0,H,Q = _forecast_maps(m,:hq,size(Ξ,1))
+    has_labels = !isempty(prob.h_plan_cons)
+    has_labels && any(!iszero,Q) && throw(ArgumentError("dual labels require RHS-only forecasts"))
+    Z_star = zeros(Float32,length(prob.z_plan),N)
+    Λ_star = zeros(Float32,has_labels ? size(Ξ,1) : 0,N)
+    for i in 1:N
+        dists = [norm(X_cpu[:,i] - X_cpu[:,j]) for j in 1:N]
+        neighbors = partialsortperm(dists,1:min(k,N))
+        scenarios = Ξ_cpu[:,neighbors]
+        h = h0 .+ H * scenarios
+        q = q0 .+ Q * scenarios
+        model = Model(HiGHS.Optimizer)
+        set_silent(model)
+        @variable(model,z[1:length(m.c)] >= 0)
+        @variable(model,y[1:length(m.q_base),1:length(neighbors)] >= 0)
+        @constraint(model,m.A*z .== m.b)
+        rows = [@constraint(model,m.T*z + m.W*y[:,s] .== h[:,s]) for s in eachindex(neighbors)]
+        @objective(model,Min,dot(m.c,z) + sum(q .* y) / length(neighbors))
+        _solve_checked!(model; duals=has_labels)
+        Z_star[:,i] .= (value.(z) + m.z_shift)[1:length(prob.z_plan)]
+        if has_labels
+            # Each block dual already includes its probability in the extensive form.
+            Λ_star[:,i] .= H' * sum(dual.(row) for row in rows)
+        end
+    end
+    return SolverLabeledDataset(X,Ξ,Z_star,Λ_star)
 end

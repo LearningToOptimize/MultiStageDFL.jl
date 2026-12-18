@@ -27,7 +27,7 @@ struct FenchelYoungDFL <: AbstractDFLMethod end
 """
 SPOPlusDFL()
 Barrier-free convex primal-support surrogate loss for second-stage cost learning:
-L_SPO+(q̂; ξ) = -V(2q̂ - q) + ⟨q̂, y*⟩ - V(q), with subgradient y* - y*(2q̂ - q).
+L = V(q) - V(2q̂ - q) + 2⟨q̂ - q, y*(q)⟩, with subgradient 2(y*(q) - y*(2q̂ - q)).
 """
 struct SPOPlusDFL <: AbstractDFLMethod end
 _to_device(arr::AbstractArray, ref::AbstractArray) = copyto!(similar(ref, eltype(ref), size(arr)), arr)
@@ -60,7 +60,8 @@ z_star::AbstractVector,
 )
 h_cpu = Array(h_hat)
 λ_cpu = Array(λ_star)
-_, _, λ_pred, V_val = solve_plan!(prob, h_cpu)
+_, _, _, V_val = solve_plan!(prob, h_cpu)
+λ_pred = dual.(ParameterRef.(prob.θ_plan))
 loss_val = eltype(h_hat)(V_val - dot(h_cpu, λ_cpu))
 grad_h = _to_device(λ_pred .- λ_cpu, h_hat)
 function fy_pullback(Δy)
@@ -76,11 +77,17 @@ q_hat::AbstractVector,
 z_star::AbstractVector,
 λ_star::AbstractVector,
 )
-q_cpu = Array(q_hat)
-q_true = Array(ξ_real)
-_, y_spo, _, obj_spo = solve_plan!(prob, 2.0 .* q_cpu .- q_true)
-_, y_true, _, obj_true = solve_plan!(prob, q_true)
-return eltype(q_hat)(-obj_spo + dot(q_cpu, y_true) - obj_true)
+return first(_spo_value_gradient(prob, q_hat, ξ_real))
+end
+
+function _spo_value_gradient(prob, q_hat, ξ_real)
+    q_cpu = Array(q_hat)
+    q_true = Array(ξ_real)
+    _, y_spo, _, reflected_value = solve_plan!(prob, 2 .* q_cpu .- q_true)
+    _, y_true, _, true_value = solve_plan!(prob, q_true)
+    # At the true optimizer V(q) - q'y* contains every fixed cost.
+    loss = true_value - reflected_value + 2 * dot(q_cpu - q_true, y_true)
+    return eltype(q_hat)(loss), 2 .* (y_true - y_spo)
 end
 function ChainRulesCore.rrule(
 ::typeof(dfl_loss),
@@ -91,29 +98,29 @@ q_hat::AbstractVector,
 z_star::AbstractVector,
 λ_star::AbstractVector,
 )
-q_cpu = Array(q_hat)
-q_true = Array(ξ_real)
-_, y_spo, _, obj_spo = solve_plan!(prob, 2.0 .* q_cpu .- q_true)
-_, y_true, _, obj_true = solve_plan!(prob, q_true)
-loss_val = eltype(q_hat)(-obj_spo + dot(q_cpu, y_true) - obj_true)
-grad_q = _to_device(y_true .- y_spo, q_hat)
+loss_val, gradient = _spo_value_gradient(prob,q_hat,ξ_real)
+grad_q = _to_device(gradient,q_hat)
 function spo_pullback(Δy)
 return NoTangent(), NoTangent(), NoTangent(), Δy .* grad_q, NoTangent(), NoTangent(), NoTangent()
 end
 return loss_val, spo_pullback
+end
+function dfl_loss(::Union{ExactDiffOptDFL,SmoothedDFL},prob::TwoStageDFLProblem,θ_hat::AbstractVector,ξ_real::AbstractVector,z_star::AbstractVector,λ_star::AbstractVector)
+    z, _, _, _ = solve_plan!(prob, Array(θ_hat))
+    return eltype(θ_hat)(solve_assess!(prob,z,Array(ξ_real)))
 end
 function _diffopt_forward_backward(prob::TwoStageDFLProblem, θ_hat::AbstractVector, ξ_real::AbstractVector)
 θ_cpu = Array(θ_hat)
 ξ_cpu = Array(ξ_real)
 z_val, _, _, _ = solve_plan!(prob, θ_cpu)
 loss_val = solve_assess!(prob, z_val, ξ_cpu)
-g_z = [JuMP.dual(JuMP.ParameterRef(p)) for p in prob.z_assess]
+g_z = _assessment_gradient(prob)
 for (i, z_var) in enumerate(prob.z_plan)
 MOI.set(prob.plan_model, DiffOpt.ReverseVariablePrimal(), z_var, g_z[i])
 end
 DiffOpt.reverse_differentiate!(prob.plan_model)
 grad_θ_cpu = [
-MOI.get(prob.plan_model, DiffOpt.ReverseVariablePrimal(), p)
+MOI.get(prob.plan_model, DiffOpt.ReverseParameterValue(), p)
 for p in prob.θ_plan
 ]
 return eltype(θ_hat)(loss_val), _to_device(grad_θ_cpu, θ_hat)
@@ -134,6 +141,13 @@ end
 return loss_val, diffopt_pullback
 end
 
+"""
+    StandardFormTwoStageMatrices(A, b, c, T, W, h_base, q_base[, h_indices, q_indices])
+
+Equality-form LP in nonnegative coordinates. Manual indices select forecast coordinates
+for replacement in the base vectors. Extracted models carry affine forecast maps and
+lower-bound shifts. See the implementation guide for the coordinate convention.
+"""
 struct StandardFormTwoStageMatrices
     A::Matrix{Float64}
     b::Vector{Float64}
@@ -144,6 +158,14 @@ struct StandardFormTwoStageMatrices
     q_base::Vector{Float64}
     h_param_indices::Vector{Int}
     q_param_indices::Vector{Int}
+    forecast_maps::Union{Nothing,Tuple{Matrix{Float64},Matrix{Float64}}}
+    z_shift::Vector{Float64}
+    y_shift::Vector{Float64}
+    objective_constant::Float64
+end
+
+function StandardFormTwoStageMatrices(A,b,c,T,W,h,q,hi,qi)
+    return StandardFormTwoStageMatrices(A,b,c,T,W,h,q,hi,qi,nothing,zeros(length(c)),zeros(length(q)),0.0)
 end
 
 StandardFormTwoStageMatrices(
@@ -160,6 +182,12 @@ StandardFormTwoStageMatrices(
     collect(eachindex(q_base)),
 )
 
+"""
+    BatchedBarrierDFL(; schedule=[0.1,0.01], target=:h, backend=CPU())
+
+Train with positive log-barrier planning and realized-cost assessment. Use target
+`:h`, `:q`, or `:hq` (joint forecast). Columns are independent batch samples.
+"""
 struct BatchedBarrierDFL <: AbstractDFLMethod
     schedule::Vector{Float64}
     target::Symbol

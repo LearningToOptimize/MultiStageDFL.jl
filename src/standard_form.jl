@@ -1,126 +1,152 @@
 """
-    extract_standard_form(prob::TwoStageDFLProblem; target::Symbol = :h)
+    extract_standard_form(prob; target=:h)
 
-Automatically extracts `(A, b, c, T, W, h_base, q_base)` in standard equality form:
-    min_{z >= 0, y >= 0} c'z + q'y
-    s.t. A z = b
-         W y + T z = h
-from any linear `TwoStageDFLProblem` (including models with `MOI.Parameter` variables).
+Convert a continuous minimization LP to equality form. Decision variables require a
+finite lower bound or a fixed value. Affine scalar constraints may depend affinely
+on forecast parameters. The objective may include parameter times recourse-variable
+terms. Unsupported domains and terms raise an error. The canonical decision is the
+original decision minus its stored shift.
 """
-function extract_standard_form(prob::TwoStageDFLProblem; target::Symbol = :h)
-    m = prob.plan_model
-    n_z_orig = length(prob.z_plan)
-    n_y_orig = length(prob.y_plan)
-
-    z_idx = Dict(v => i for (i, v) in enumerate(prob.z_plan))
-    y_idx = Dict(v => i for (i, v) in enumerate(prob.y_plan))
-    θ_set = Set(prob.θ_plan)
-
-    # Extract linear objective coefficients for z and y
-    obj_fn = JuMP.objective_function(m)
-    aff_obj = obj_fn isa JuMP.QuadExpr ? obj_fn.aff : (obj_fn isa JuMP.AffExpr ? obj_fn : JuMP.AffExpr(0.0))
-    c_vec = [Float64(get(aff_obj.terms, v, 0.0)) for v in prob.z_plan]
-    q_vec = [Float64(get(aff_obj.terms, v, 0.0)) for v in prob.y_plan]
-
-    # Collect all linear constraints
-    first_rows = Tuple{Vector{Float64}, Float64, Float64}[]   # (row_z, rhs, slack_sign)
-    second_rows = Tuple{Vector{Float64}, Vector{Float64}, Float64, Float64, Bool}[] # (row_z, row_y, rhs, slack_sign, parameterized)
-
-    for (F, S) in JuMP.list_of_constraint_types(m)
-        F == JuMP.AffExpr || continue
-        for con in JuMP.all_constraints(m, F, S)
-            co = JuMP.constraint_object(con)
-            rz = zeros(Float64, n_z_orig)
-            ry = zeros(Float64, n_y_orig)
-            θ_offset = 0.0
-            for (var, coef) in co.func.terms
-                if haskey(z_idx, var)
-                    rz[z_idx[var]] += coef
-                elseif haskey(y_idx, var)
-                    ry[y_idx[var]] += coef
-                elseif var in θ_set
-                    θ_offset += coef * JuMP.parameter_value(var)
+function extract_standard_form(prob::TwoStageDFLProblem; target::Symbol=:h)
+    model = prob.plan_model
+    objective_sense(model) == MOI.MIN_SENSE || throw(ArgumentError("expected minimization"))
+    z, y, θ = prob.z_plan, prob.y_plan, prob.θ_plan
+    vars = [z; y]
+    index = Dict(v => i for (i,v) in enumerate(vars))
+    forecast = Dict(v => i for (i,v) in enumerate(θ))
+    all_vars = [vars; θ]
+    allunique(all_vars) || throw(ArgumentError("variable blocks must be disjoint and unique"))
+    all(v -> haskey(index,v) || is_parameter(v), all_variables(model)) ||
+        throw(ArgumentError("unlisted decision variable"))
+    # Fixed variables become an equality x = 1 in interior coordinates.
+    shift = map(vars) do v
+        is_fixed(v) && return fix_value(v)-1
+        has_lower_bound(v) || throw(ArgumentError("a finite lower bound is required for $v"))
+        return lower_bound(v)
+    end
+    n, k, nz = length(vars), length(θ), length(z)
+    cost = zeros(n)
+    Q = zeros(length(y),k)
+    obj = objective_function(model)
+    obj isa Union{VariableRef,AffExpr,QuadExpr} || throw(ArgumentError("expected a parametric LP objective"))
+    aff = obj isa QuadExpr ? obj.aff : convert(AffExpr,obj)
+    offset = constant(aff)
+    for (coef,v) in linear_terms(aff)
+        if haskey(index,v)
+            cost[index[v]] += coef
+        elseif is_parameter(v) && !haskey(forecast,v)
+            offset += coef * parameter_value(v)
+        else
+            throw(ArgumentError("unsupported objective term $v"))
+        end
+    end
+    if obj isa QuadExpr
+        for (coef,v,w) in quad_terms(obj)
+            if haskey(index,v)
+                v,w = w,v
+            end
+            haskey(forecast,v) && haskey(index,w) && index[w]>nz ||
+                throw(ArgumentError("expected only forecast times recourse-variable products"))
+            Q[index[w]-nz,forecast[v]] += coef
+        end
+    end
+    # Each row stores coefficients, intercept, forecast coefficients and slack sign.
+    Row = Tuple{Vector{Float64},Float64,Vector{Float64},Float64}
+    first_rows, second_rows = Row[],Row[]
+    function add_row!(a,d,H,s)
+        entry = (a,d-dot(a,shift),H,s)
+        push!(any(!iszero,view(a,nz+1:n)) || any(!iszero,H) ? second_rows : first_rows,entry)
+    end
+    for (F,S) in list_of_constraint_types(model)
+        if F == VariableRef && S <: Union{MOI.EqualTo,MOI.LessThan,MOI.GreaterThan,MOI.Parameter}
+            continue # Bounds and parameter definitions are handled independently.
+        end
+        F == AffExpr && S <: Union{MOI.EqualTo,MOI.LessThan,MOI.GreaterThan,MOI.Interval} ||
+            throw(ArgumentError("unsupported constraint type $F in $S"))
+        for ref in all_constraints(model,F,S)
+            f,set = constraint_object(ref).func,constraint_object(ref).set
+            a,H = zeros(n),zeros(k)
+            c = constant(f)
+            for (coef,v) in linear_terms(f)
+                if haskey(index,v)
+                    a[index[v]] += coef
+                elseif haskey(forecast,v)
+                    H[forecast[v]] -= coef
+                else
+                    c += coef*parameter_value(v)
                 end
             end
-
-            rhs_val, slack_sign = if S <: MOI.EqualTo
-                (co.set.value - co.func.constant - θ_offset, 0.0)
-            elseif S <: MOI.LessThan
-                (co.set.upper - co.func.constant - θ_offset, 1.0)
-            elseif S <: MOI.GreaterThan
-                (co.set.lower - co.func.constant - θ_offset, -1.0)
+            if set isa MOI.EqualTo
+                add_row!(a,set.value-c,H,0.)
             else
-                continue
-            end
-
-            if any(!iszero, ry)
-                parameterized = θ_offset != 0.0
-                push!(second_rows, (rz, ry, rhs_val, slack_sign, parameterized))
-            elseif any(!iszero, rz)
-                push!(first_rows, (rz, rhs_val, slack_sign))
+                set isa Union{MOI.GreaterThan,MOI.Interval} && add_row!(a,set.lower-c,H,-1.)
+                set isa Union{MOI.LessThan,MOI.Interval} && add_row!(a,set.upper-c,H,1.)
             end
         end
     end
-
-    # Also include upper-bound constraints (z <= u_z, y <= u_y) as inequalities
-    for (i, v) in enumerate(prob.z_plan)
-        if JuMP.has_upper_bound(v)
-            rz = zeros(Float64, n_z_orig); rz[i] = 1.0
-            push!(first_rows, (rz, JuMP.upper_bound(v), 1.0))
+    for (i,v) in enumerate(vars)
+        if is_fixed(v) || has_upper_bound(v)
+            a=zeros(n); a[i]=1
+            is_fixed(v) ? add_row!(a,fix_value(v),zeros(k),0.) : add_row!(a,upper_bound(v),zeros(k),1.)
         end
     end
-    for (i, v) in enumerate(prob.y_plan)
-        if JuMP.has_upper_bound(v)
-            rz = zeros(Float64, n_z_orig)
-            ry = zeros(Float64, n_y_orig); ry[i] = 1.0
-            push!(second_rows, (rz, ry, JuMP.upper_bound(v), 1.0, false))
+    ns = count(r->r[4]!=0,first_rows)
+    ms = count(r->r[4]!=0,second_rows)
+    A=zeros(length(first_rows),nz+ns)
+    b=zeros(length(first_rows))
+    T=zeros(length(second_rows),nz+ns)
+    W=zeros(length(second_rows),length(y)+ms)
+    h=zeros(length(second_rows))
+    H=zeros(length(second_rows),k)
+    col=nz
+    for (i,(a,d,_,s)) in enumerate(first_rows)
+        A[i,1:nz] .= a[1:nz]; b[i]=d
+        if s!=0
+            col+=1; A[i,col]=s
         end
     end
-
-    # Build first-stage equality matrices A * z_ext = b
-    n_z_slacks = count(r -> r[3] != 0.0, first_rows)
-    append!(c_vec, zeros(Float64, n_z_slacks))
-    A_mat = zeros(Float64, length(first_rows), n_z_orig + n_z_slacks)
-    b_vec = zeros(Float64, length(first_rows))
-    zs_col = n_z_orig + 1
-    for (idx, (rz, rhs_v, s_sign)) in enumerate(first_rows)
-        A_mat[idx, 1:n_z_orig] .= rz
-        b_vec[idx] = rhs_v
-        if s_sign != 0.0
-            A_mat[idx, zs_col] = s_sign
-            zs_col += 1
+    col=length(y)
+    for (i,(a,d,row,s)) in enumerate(second_rows)
+        T[i,1:nz] .= a[1:nz]; W[i,1:length(y)] .= a[nz+1:end]
+        h[i]=d; H[i,:].=row
+        if s!=0
+            col+=1; W[i,col]=s
         end
     end
+    Q=vcat(Q,zeros(ms,k))
+    target in (:h,:q,:hq) || throw(ArgumentError("unknown forecast target $target"))
+    target == :h && any(!iszero,Q) && throw(ArgumentError("cost parameters require :q or :hq"))
+    target == :q && any(!iszero,H) && throw(ArgumentError("RHS parameters require :h or :hq"))
+    return StandardFormTwoStageMatrices(A,b,[cost[1:nz];zeros(ns)],T,W,h,[cost[nz+1:end];zeros(ms)],
+        findall(vec(any(!iszero,H; dims=2))),findall(vec(any(!iszero,Q; dims=2))),
+        (H,Q),[shift[1:nz];zeros(ns)],[shift[nz+1:end];zeros(ms)],offset)
+end
 
-    # Ensure A_mat is non-empty for interior-point Schur complement
-    if size(A_mat, 1) == 0
-        A_mat = zeros(Float64, 1, length(c_vec) + 1)
-        A_mat[1, end] = 1.0
-        b_vec = [1.0]
-        push!(c_vec, 0.0)
+# Apply exactly the same map in the forward solve and the adjoint.
+function _forecast_maps(m,target,n)
+    target in (:h,:q,:hq) || throw(ArgumentError("unknown forecast target $target"))
+    if m.forecast_maps !== nothing
+        H,Q=m.forecast_maps
+        size(H,2)==n || throw(DimensionMismatch("forecast has $n coordinates, expected $(size(H,2))"))
+        target == :h && any(!iszero,Q) && throw(ArgumentError("cost map requires :hq or :q"))
+        target == :q && any(!iszero,H) && throw(ArgumentError("RHS map requires :hq or :h"))
+        return m.h_base,m.q_base,H,Q
     end
-
-    # Build second-stage equality matrices W * y_ext + T * z_ext = h
-    n_y_slacks = count(r -> r[4] != 0.0, second_rows)
-    append!(q_vec, zeros(Float64, n_y_slacks))
-    W_mat = zeros(Float64, length(second_rows), n_y_orig + n_y_slacks)
-    T_mat = zeros(Float64, length(second_rows), length(c_vec))
-    h_vec = zeros(Float64, length(second_rows))
-    h_param_indices = Int[]
-    ys_col = n_y_orig + 1
-    for (idx, (rz, ry, rhs_v, s_sign, parameterized)) in enumerate(second_rows)
-        T_mat[idx, 1:n_z_orig] .= rz
-        W_mat[idx, 1:n_y_orig] .= ry
-        h_vec[idx] = rhs_v
-        parameterized && push!(h_param_indices, idx)
-        if s_sign != 0.0
-            W_mat[idx, ys_col] = s_sign
-            ys_col += 1
-        end
+    h,q=copy(m.h_base),copy(m.q_base)
+    H,Q=zeros(length(h),n),zeros(length(q),n)
+    hi=target==:q ? Int[] : m.h_param_indices
+    qi=target==:h ? Int[] : m.q_param_indices
+    if target==:h && n==length(h) && n!=length(hi)
+        hi=collect(eachindex(h))
+    elseif target==:q && n==length(q) && n!=length(qi)
+        qi=collect(eachindex(q))
     end
-
-    return StandardFormTwoStageMatrices(
-        A_mat, b_vec, c_vec, T_mat, W_mat, h_vec, q_vec,
-        h_param_indices, Int[],
-    )
+    length(hi)+length(qi)==n || throw(DimensionMismatch("forecast length differs from parameter indices"))
+    for (j,i) in enumerate(hi)
+        h[i]=0; H[i,j]=1
+    end
+    for (j,i) in enumerate(qi)
+        q[i]=0; Q[i,length(hi)+j]=1
+    end
+    return h,q,H,Q
 end

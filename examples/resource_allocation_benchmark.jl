@@ -42,20 +42,20 @@ X_train_std = Float32.((X_train .- μ_X) ./ σ_X)
 X_test_std = Float32.((X_test .- μ_X) ./ σ_X)
 
 function build_resource_allocation_problem(; smoothed::Bool = false)
-    plan_m = smoothed ? DiffOpt.quadratic_diff_model(Clarabel.Optimizer) : DiffOpt.diff_model(HiGHS.Optimizer)
+    plan_m = smoothed ? DiffOpt.conic_diff_model(Clarabel.Optimizer) : DiffOpt.diff_model(HiGHS.Optimizer)
     set_silent(plan_m)
 
     @variable(plan_m, z_plan[1:n_res] >= 0)
     @variable(plan_m, v_plan[1:n_res, 1:n_cls] >= 0)
     @variable(plan_m, u_plan[1:n_cls] >= 0)
     @variable(plan_m, d_hat[1:n_cls] in Parameter(20.0))
-    @variable(plan_m, ρ in Parameter(0.0))
+    ρ = Ref(1.0)
 
     @constraint(plan_m, [i = 1:n_res], sum(v_plan[i, j] for j in 1:n_cls) <= γ_yield[i] * z_plan[i])
     @constraint(plan_m, dem_con[j = 1:n_cls], u_plan[j] + sum(a_serv[i, j] * v_plan[i, j] for i in 1:n_res) >= d_hat[j])
 
     base_obj = dot(c_res, z_plan) + dot(p_unmet, u_plan)
-    reg_term = smoothed ? ρ * (sum(z_plan .^ 2) + sum(v_plan .^ 2) + sum(u_plan .^ 2)) : 0.0
+    reg_term = smoothed ? ρ[] * (sum(z_plan .^ 2) + sum(v_plan .^ 2) + sum(u_plan .^ 2)) : 0.0
     @objective(plan_m, Min, base_obj + reg_term)
 
     assess_m = Model(HiGHS.Optimizer)

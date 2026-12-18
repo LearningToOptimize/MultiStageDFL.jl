@@ -134,3 +134,8 @@ end
 
 mean_reg, se_reg = evaluate_multistage_cost(nn, ms_prob, X_te_s, H_te)
 println("4-Stage Out-of-Sample Relative Regret: $(round(mean_reg, digits=3))% (± $(round(se_reg, digits=3))%)")
+
+# Compare the learned policy with a context-independent forecast fitted on training data.
+constant_inflow = dropdims(mean(H_tr; dims=3); dims=3)
+baseline_reg, baseline_se = evaluate_multistage_cost(_ -> vec(constant_inflow), ms_prob, X_te_s, H_te)
+println("Constant mean-inflow forecast: $baseline_reg% (± $baseline_se%)")

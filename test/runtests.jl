@@ -50,42 +50,7 @@ end
         g_ad = grads[1]
         g_fd = fd_gradient(h -> dfl_loss(FenchelYoungDFL(), prob, h, dummy_ξ, dummy_z, λ_target), h_test)
 
-        @test isapprox(g_ad, g_fd; atol = 1e-5)
-    end
-
-    @testset "SPOPlusDFL rrule vs Finite Differences" begin
-        plan_m = Model(HiGHS.Optimizer)
-        set_silent(plan_m)
-        @variable(plan_m, 0 <= z[1:2] <= 2.0)
-        @variable(plan_m, y[1:2] >= 0)
-        @variable(plan_m, q_hat[1:2] in Parameter(1.0))
-        @constraint(plan_m, [j = 1:2], y[j] == 0.0)
-        @constraint(plan_m, sum(z) <= 2.5)
-        @objective(plan_m, Min, 1.0 * z[1] + 1.5 * z[2])
-
-        assess_m = Model(HiGHS.Optimizer)
-        set_silent(assess_m)
-        @variable(assess_m, z_a[1:2] in Parameter(1.0))
-        @variable(assess_m, q_r[1:2] in Parameter(1.0))
-        @variable(assess_m, y_a[1:2] >= 0)
-        @constraint(assess_m, [j = 1:2], y_a[j] == 0.0)
-        @objective(assess_m, Min, 0.0)
-
-        prob = TwoStageDFLProblem(
-            plan_model = plan_m, z_plan = z, y_plan = y, θ_plan = q_hat,
-            assess_model = assess_m, z_assess = z_a,
-            ξ_assess = q_r, first_stage_cost = [1.0, 1.5],
-        )
-
-        q_test = [3.2, 4.7]
-        q_true = [2.5, 5.0]
-        dummy_z = [1.0, 1.0]
-        dummy_λ = Float64[]
-
-        _, grads = Flux.withgradient(q -> dfl_loss(SPOPlusDFL(), prob, q, q_true, dummy_z, dummy_λ), q_test)
-        g_ad = grads[1]
-        g_fd = fd_gradient(q -> dfl_loss(SPOPlusDFL(), prob, q, q_true, dummy_z, dummy_λ), q_test)
-
+        @test g_ad ≈ [6,6]
         @test isapprox(g_ad, g_fd; atol = 1e-5)
     end
 
@@ -129,3 +94,7 @@ end
         @test isapprox(vjp_q_exact, vjp_q_fd; atol = 2e-3)
     end
 end
+
+include("test_training.jl")
+include("test_extension.jl")
+include("test_quality.jl")

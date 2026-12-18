@@ -29,14 +29,15 @@ Given predicted trajectory `H_hat` of size `(n_h, T - 1)` for stages `t = 2..T`,
 solves the rolled-out single-trajectory LP and returns `(z_1*, Λ_pred, obj_val)`.
 """
 function solve_multistage_plan!(prob::MultiStageDFLProblem, H_hat::AbstractMatrix)
+    size(H_hat,2)==prob.T-1 && all(p->length(p)==size(H_hat,1),prob.θ_plan) || throw(DimensionMismatch("forecast trajectory shape"))
     for t in 2:prob.T
         for (p, val) in zip(prob.θ_plan[t - 1], view(H_hat, :, t - 1))
             JuMP.set_parameter_value(p, Float64(val))
         end
     end
-    JuMP.optimize!(prob.plan_model)
+    _solve_checked!(prob.plan_model;duals=true)
     z1_val = JuMP.value.(prob.z_plan[1])
-    Λ_pred = hcat([JuMP.dual.(prob.h_plan_cons[t - 1]) for t in 2:prob.T]...)
+    Λ_pred = hcat([JuMP.dual.(ParameterRef.(prob.θ_plan[t - 1])) for t in 2:prob.T]...)
     return z1_val, Λ_pred, JuMP.objective_value(prob.plan_model)
 end
 
@@ -67,6 +68,8 @@ function build_multistage_dataset(
     Ξ_cpu = Array(Ξ_traj)
     n_samples = size(X_cpu, 2)
     n_h, n_future, _ = size(Ξ_cpu)
+    k>0 && n_samples>0 || throw(ArgumentError("positive k and sample count required"))
+    n_future==prob.T-1 && size(Ξ_cpu,3)==n_samples || throw(DimensionMismatch("trajectory shape"))
     Λ_star = zeros(Float32, n_h, n_future, n_samples)
 
     for i in 1:n_samples
@@ -93,7 +96,7 @@ function multistage_fy_loss(
     h_hat_flat::AbstractVector,
     λ_star_flat::AbstractVector,
 )
-    n_h = length(prob.h_plan_cons[1])
+    n_h = length(prob.θ_plan[1])
     H_hat = reshape(Array(h_hat_flat), n_h, prob.T - 1)
     _, _, V_val = solve_multistage_plan!(prob, H_hat)
     return eltype(h_hat_flat)(V_val - dot(Array(h_hat_flat), Array(λ_star_flat)))
@@ -105,7 +108,7 @@ function ChainRulesCore.rrule(
     h_hat_flat::AbstractVector,
     λ_star_flat::AbstractVector,
 )
-    n_h = length(prob.h_plan_cons[1])
+    n_h = length(prob.θ_plan[1])
     h_cpu = Array(h_hat_flat)
     λ_cpu = Array(λ_star_flat)
     H_hat = reshape(h_cpu, n_h, prob.T - 1)

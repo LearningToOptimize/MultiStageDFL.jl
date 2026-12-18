@@ -39,20 +39,20 @@ X_train_std = Float32.((X_train .- μ_X) ./ σ_X)
 X_test_std = Float32.((X_test .- μ_X) ./ σ_X)
 
 function build_shipment_problem(; smoothed::Bool = false)
-    plan_m = smoothed ? DiffOpt.quadratic_diff_model(Clarabel.Optimizer) : DiffOpt.diff_model(HiGHS.Optimizer)
+    plan_m = smoothed ? DiffOpt.conic_diff_model(Clarabel.Optimizer) : DiffOpt.diff_model(HiGHS.Optimizer)
     set_silent(plan_m)
 
     @variable(plan_m, z_plan[1:n_wh] >= 0)
     @variable(plan_m, e_plan[1:n_wh] >= 0)
     @variable(plan_m, v_plan[1:n_wh, 1:n_loc] >= 0)
     @variable(plan_m, h_hat[1:n_loc] in Parameter(50.0))
-    @variable(plan_m, ρ in Parameter(0.0))
+    ρ = Ref(1.0)
 
     @constraint(plan_m, dem_con[j = 1:n_loc], sum(v_plan[i, j] for i in 1:n_wh) >= h_hat[j])
     @constraint(plan_m, [i = 1:n_wh], sum(v_plan[i, j] for j in 1:n_loc) <= z_plan[i] + e_plan[i])
 
     base_obj = 5.0 * sum(z_plan) + 100.0 * sum(e_plan) + sum(c_ship[i, j] * v_plan[i, j] for i in 1:n_wh, j in 1:n_loc)
-    @objective(plan_m, Min, base_obj + (smoothed ? ρ * (sum(z_plan .^ 2) + sum(e_plan .^ 2) + sum(v_plan .^ 2)) : 0.0))
+    @objective(plan_m, Min, base_obj + (smoothed ? ρ[] * (sum(z_plan .^ 2) + sum(e_plan .^ 2) + sum(v_plan .^ 2)) : 0.0))
 
     assess_m = Model(HiGHS.Optimizer)
     set_silent(assess_m)

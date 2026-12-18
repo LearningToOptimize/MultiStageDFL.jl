@@ -8,19 +8,24 @@ SPOPlusDFL), regularized interior-point homotopy (SmoothedDFL,
 BatchedBarrierDFL), and telescopic multi-stage extensions (MultiStageDFLProblem).
 """
 module MultiStageDFL
-using JuMP
-using MathOptInterface
-using ParametricOptInterface
-using DiffOpt
-using ChainRulesCore
-using Flux
-using Clarabel
-using KernelAbstractions
-using LinearAlgebra
-using Statistics
-using Random
-const MOI = MathOptInterface
-const POI = ParametricOptInterface
+import HiGHS
+import JuMP
+using JuMP: @constraint, @objective, @variable, AffExpr, Model, ParameterRef, QuadExpr, VariableRef,
+    all_constraints, all_variables, assert_is_solved_and_feasible, constant, constraint_object,
+    dual, fix_value, has_lower_bound, has_upper_bound, is_fixed, is_parameter, linear_terms,
+    list_of_constraint_types, lower_bound, objective_function, objective_sense, objective_value,
+    optimize!, parameter_value, quad_terms, set_silent, upper_bound, value
+import MathOptInterface as MOI
+import ParametricOptInterface as POI
+import DiffOpt
+import ChainRulesCore
+using ChainRulesCore: NoTangent
+import Flux
+import Clarabel
+using KernelAbstractions: CPU
+using LinearAlgebra: Diagonal, Symmetric, dot, norm
+using Statistics: mean, std
+using Random: randperm
 export TwoStageDFLProblem,
 SolverLabeledDataset,
 AbstractDFLMethod,

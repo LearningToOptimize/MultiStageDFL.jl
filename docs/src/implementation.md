@@ -1,26 +1,88 @@
+# Model and training contracts
 
-Architecture & Implementation
+## Persistent JuMP models
 
-MultiStageDFL.jl is designed around zero-allocation model updates, custom ChainRulesCore.rrule differentiation layers, and optional GPU batched kernels.
+A [`TwoStageDFLProblem`](@ref) holds a minimization model for planning and a
+recourse-only assessment model. List all decision variables in `z_plan` and
+`y_plan`, in the order used by the cost and scenario vectors. `θ_plan` gives
+the forecast parameter order. Assessment receives `z_assess` and `ξ_assess`,
+which can have different meanings from the planning forecast (e.g. synthetic
+costs versus realized yields). `first_stage_cost` is added to assessed recourse
+exactly once. Use independent wrappers for concurrent solves because parameter
+updates and solver results belong to the model.
 
-1. Persistent ParametricOptInterface Models (src/problem.jl)
+[`solve_plan!`](@ref) returns the original decisions, duals for `h_plan_cons`
+in the supplied order, and the planning objective. FY training reads parameter
+sensitivities, which include the RHS chain rule and may differ from individual
+row duals. Use JuMP parameters with a backend that provides the required duals.
+For parameter–variable products, use a POI optimizer around the LP solver.
+DiffOpt methods additionally require a DiffOpt-enabled planner.
 
-TwoStageDFLProblem wraps two persistent JuMP models parameterized with ParametricOptInterface.jl (POI):
-1. plan_model: Holds POI parameters θ_plan representing the neural network's predicted scenario. Calling solve_plan!(prob, θ_hat) mutates θ_plan in place via JuMP.set_parameter_value, warm-starts the solver (HiGHS or Clarabel), and extracts (z*, y*, λ*, obj).
-2. assess_model: Holds POI parameters z_assess (first-stage decision) and ξ_assess (realized scenario). During ExactDiffOptDFL or SmoothedDFL training, the subgradient with respect to z is read directly from JuMP.dual(ParameterRef(p)).
+## Offline data
 
-2. Custom ChainRulesCore.rrule Dispatch (src/methods.jl)
+Columns of `X` are contexts. Column `i` of `Ξ` is the corresponding realized
+planning scenario. [`build_labeled_dataset`](@ref) finds up to `k` Euclidean
+nearest neighbors (including the sample itself) and solves one uniform-weight
+extensive form per neighborhood using HiGHS. All recourse blocks share the
+same first-stage vector. `Z_star` holds that common optimum in original
+coordinates. Supplying `h_plan_cons` requests RHS training labels in forecast
+order: each is the sum of probability-weighted block duals pulled back through
+the affine RHS map. Without RHS labels `Λ_star` has zero rows. Scale contexts
+beforehand when feature units should have comparable weight.
 
-Each DFL method implements dfl_loss along with an analytical ChainRulesCore.rrule:
--FenchelYoungDFL: Calls solve_plan! once with HiGHS and returns grad_h = λ_pred .- λ_star.
--SPOPlusDFL: Calls solve_plan! at 2q̂ - q_true and q_true, returning grad_q = 2 .* (y_true .- y_spo).
--ExactDiffOptDFL & SmoothedDFL: Runs solve_plan!, evaluates solve_assess!, injects the outer cost subgradient into DiffOpt.ReverseVariablePrimal(), and calls DiffOpt.reverse_differentiate!.
--GPU Device Preservation: All rrule pullbacks accept CPU or GPU vectors (CuArray) and convert gradients back to the exact input device array type via _to_device.
+For downstream-cost training, realized scenarios can instead follow the assessment
+schema. Construct a [`SolverLabeledDataset`](@ref) directly; the downstream loss
+only consumes `X` and `Ξ`. For SPO+, `Ξ` must supply true costs on the same fixed
+feasible set. A reflected cost can yield an unbounded LP even if the true cost
+has a solution.
 
-3. Closed-Form Barrier Jacobians & GPU Extension (src/gpu_batch.jl, ext/MultiStageDFLExaModelsExt.jl)
+## Equality-form conversion
 
-For BatchedBarrierDFL, closed_form_barrier_vjp implements the exact Schur-complement KKT sensitivity equations (Proposition 2, Equations 35–40):
-\(\frac{\partial \^{z}}{\partial r}=-\frac{1}{\mu }\Big[\>\mathrm{Diag}\>(\^{z}^{2})-\>\mathrm{Diag}\>(\^{z}^{2})A^{\top }\big(A\>\mathrm{Diag}\>(\^{z}^{2})A^{\top }\big)^{-1}A\>\mathrm{Diag}\>(\^{z}^{2})\Big],\)
-\(S=\frac{1}{\mu }\~{W}\>\mathrm{Diag}\>(\^{y}^{2})\~{W}^{\top }-T\frac{\partial \^{z}}{\partial r}T^{\top },\)
-\(\frac{\partial \^{z}_{\mu }^{\#}}{\partial \^{h}}=-\frac{\partial \^{z}}{\partial r}T^{\top }S^{-1},\qquad \frac{\partial \^{z}_{\mu }^{\#}}{\partial \^{q}}=-\frac{1}{\mu }\frac{\partial \^{z}}{\partial r}T^{\top }S^{-1}\~{W}\>\mathrm{Diag}\>(\^{y}^{2}).\)
-When ExaModels and MadNLP are loaded in the user environment, ext/MultiStageDFLExaModelsExt.jl compiles a single batched barrier NLP across all mini-batch samples simultaneously on CUDABackend() or CPU().
+[`extract_standard_form`](@ref) accepts continuous minimization LPs with listed
+decisions, finite lower bounds (or fixed values), affine equality/inequality
+rows and forecast times recourse-variable objective terms. Eliminate free
+variables and reformulate nonlinear models before extraction. A finite lower
+bound becomes an origin shift, so the barrier acts on distance above that bound.
+An upper bound introduces a positive slack. A fixed variable is represented by
+a shifted coordinate equal to one. For a less-than row the slack coefficient is
++1 and for a greater-than row it is −1. An interval contributes both rows.
+A row involving a forecast or recourse decision goes into the coupling block.
+Other first-stage rows enter `A`. Parameter values at extraction time do not
+determine which rows or costs move.
+
+The extracted affine maps retain sign, scale, offsets, repeated forecast
+coordinates and parameter order. `:h` means RHS only, `:q` means recourse cost
+only and `:hq` accepts both. A manually supplied matrix bundle uses coordinate
+replacement, with joint predictions ordered RHS then cost. [`solve_batched_barrier`](@ref)
+returns extended **canonical** primal coordinates (including slacks) and the
+barrier objective in original cost units. The trainer restores the original
+first-stage coordinates before assessment.
+
+## Training and evaluation
+
+- [`ExactDiffOptDFL`](@ref) and [`SmoothedDFL`](@ref) seed DiffOpt with the
+  assessment parameter dual plus the direct first-stage cost and read the reverse
+  sensitivity of each planning parameter. Gradients require a differentiable local
+  solution selection and solver support for that model.
+- For quadratic continuation, `train_dfl!` can add the squared norm of the
+  listed variables to the original planning objective. A `Ref` denotes the
+  coefficient already present in a quadratic objective. A JuMP `reg_param`
+  instead updates a regularizer built into the user's model. Supply such a
+  parameter for a custom `:log_barrier` objective.
+- [`BatchedBarrierDFL`](@ref) uses an explicit barrier in canonical coordinates.
+  Each positive schedule entry gets at least one epoch. The default solver runs
+  a Clarabel exponential-cone model per column. Loading ExaModels and MadNLP
+  activates a joint batch NLP on the requested KernelAbstractions backend. The
+  assessment solves and dense adjoint systems run on the host, and the pullback
+  copies the forecast cotangent to the input device. Full row rank, strict
+  feasibility and a finite attained interior minimum are required.
+- [`predict_policy`](@ref) solves the supplied planning model. For evaluation of
+  an unsmoothed decision rule, supply the original LP. [`evaluate_regret`](@ref)
+  compares mean assessment cost to the oracle on each *same* scenario batch,
+  divides by the absolute nonzero oracle value, then averages over batches and
+  contexts. The reported standard error is across contexts.
+- [`MultiStageDFLProblem`](@ref) uses a single trajectory from the initial
+  context. Its hydro example fixes first-stage storage and reoptimizes the
+  remaining trajectory with realized inflows. Its metric is a perfect-information
+  continuation benchmark. A constant-forecast baseline is reported alongside
+  learned forecasts.

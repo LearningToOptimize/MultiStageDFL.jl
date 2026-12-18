@@ -1,6 +1,7 @@
 # ==============================================================================
 # Example 3: Shipment (h, q) Joint Uncertainty Benchmark (Appendix C.2.1, Page 20)
 # ==============================================================================
+import ParametricOptInterface as POI
 using MultiStageDFL
 using JuMP, HiGHS, Clarabel, DiffOpt, Flux
 using Random, Statistics, LinearAlgebra
@@ -47,7 +48,7 @@ X_test, D_test, C_test = sample_shipment_hq(N_test)
 X_train_std = Float32.((X_train .- μ_X) ./ σ_X)
 X_test_std = Float32.((X_test .- μ_X) ./ σ_X)
 
-plan_m = DiffOpt.quadratic_diff_model(Clarabel.Optimizer)
+plan_m = Model(() -> POI.Optimizer(HiGHS.Optimizer))
 set_silent(plan_m)
 
 @variable(plan_m, z_plan[1:n_wh] >= 0)
@@ -55,7 +56,6 @@ set_silent(plan_m)
 @variable(plan_m, v_plan[1:n_wh, 1:n_loc] >= 0)
 @variable(plan_m, h_hat[1:n_loc] in Parameter(50.0))
 @variable(plan_m, q_ship_hat[1:n_wh, 1:n_loc] in Parameter(5.0))
-@variable(plan_m, ρ in Parameter(0.1))
 
 @constraint(plan_m, dem_con[j = 1:n_loc], sum(v_plan[i, j] for i in 1:n_wh) >= h_hat[j])
 @constraint(plan_m, [i = 1:n_wh], sum(v_plan[i, j] for j in 1:n_loc) <= z_plan[i] + e_plan[i])
@@ -63,11 +63,10 @@ set_silent(plan_m)
 @objective(
     plan_m, Min,
     5.0 * sum(z_plan) + 100.0 * sum(e_plan) +
-    sum(q_ship_hat[i, j] * v_plan[i, j] for i in 1:n_wh, j in 1:n_loc) +
-    ρ * (sum(z_plan .^ 2) + sum(e_plan .^ 2) + sum(v_plan .^ 2))
+    sum(q_ship_hat[i, j] * v_plan[i, j] for i in 1:n_wh, j in 1:n_loc)
 )
 
-assess_m = Model(HiGHS.Optimizer)
+assess_m = Model(() -> POI.Optimizer(HiGHS.Optimizer))
 set_silent(assess_m)
 @variable(assess_m, z_assess[1:n_wh] in Parameter(0.0))
 @variable(assess_m, d_real[1:n_loc] in Parameter(50.0))
@@ -92,6 +91,6 @@ nn_hq = Chain(Dense(3 => 128, gelu), Dense(128 => 128, gelu), Dense(128 => 128, 
 
 train_dfl!(
     nn_hq, prob_hq, dataset_hq,
-    BatchedBarrierDFL(schedule = [1.0, 0.1], target = :h);
-    epochs = 80, lr = 1e-4, batch_size = 10, reg_param = ρ,
+    BatchedBarrierDFL(schedule = [1.0, 0.1], target = :hq);
+    epochs = 80, lr = 1e-4, batch_size = 10,
 )

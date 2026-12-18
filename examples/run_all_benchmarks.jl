@@ -69,7 +69,7 @@ function setup_resource_allocation()
     X_tr_s, X_te_s = standardize(X_tr, X_te)
 
     function build_prob(smoothed::Bool)
-        pm = smoothed ? DiffOpt.conic_diff_model(HiGHS.Optimizer) : DiffOpt.diff_model(HiGHS.Optimizer)
+        pm = smoothed ? DiffOpt.conic_diff_model(Clarabel.Optimizer) : DiffOpt.diff_model(HiGHS.Optimizer)
         set_silent(pm)
         @variable(pm, z[1:n_res] >= 0)
         @variable(pm, v[1:n_res, 1:n_cls] >= 0)
@@ -148,7 +148,7 @@ function setup_shipment_h()
     X_tr_s, X_te_s = standardize(X_tr, X_te)
 
     function build_prob(smoothed::Bool)
-        pm = smoothed ? DiffOpt.conic_diff_model(HiGHS.Optimizer) : DiffOpt.diff_model(HiGHS.Optimizer)
+        pm = smoothed ? DiffOpt.conic_diff_model(Clarabel.Optimizer) : DiffOpt.diff_model(HiGHS.Optimizer)
         set_silent(pm)
         @variable(pm, z[1:n_wh] >= 0)
         @variable(pm, e[1:n_wh] >= 0)
@@ -188,7 +188,7 @@ function setup_shipment_h()
     @variable(om, vo[1:BATCH_SIZE, 1:n_wh, 1:n_loc] >= 0)
     @constraint(om, odem[s = 1:BATCH_SIZE, j = 1:n_loc], sum(vo[s, i, j] for i in 1:n_wh) >= 0.0)
     @constraint(om, [s = 1:BATCH_SIZE, i = 1:n_wh], sum(vo[s, i, j] for j in 1:n_loc) <= zo[i] + eo[s, i])
-    @objective(om, Min, 5.0 * sum(zo) + (1.0 / BATCH_SIZE) * sum(100.0 * eo[s, i] + c_ship[i, j] * vo[s, i, j] for s in 1:BATCH_SIZE, i in 1:n_wh, j in 1:n_loc))
+    @objective(om, Min, 5.0 * sum(zo) + (1.0 / BATCH_SIZE) * (100.0 * sum(eo) + sum(c_ship[i, j] * vo[s, i, j] for s in 1:BATCH_SIZE, i in 1:n_wh, j in 1:n_loc)))
 
     for ctx in 1:N_TEST, b in 1:N_BATCHES
         Db = sample_d(repeat(X_te[:, ctx:ctx], 1, BATCH_SIZE))
@@ -240,9 +240,9 @@ results[("Quadratic / h (Homotopy)", bname)] = @sprintf("%.3f (%.3f) [%.1fs]", r
 Random.seed!(42)
 nn_bb = make_mlp(3, out_dim)
 t_bb = @elapsed train_dfl!(
-nn_bb, prob_qp, ds,
+nn_bb, prob_lp, ds,
 BatchedBarrierDFL(schedule = [1.0, 0.1, 0.01], target = :h);
-epochs = EPOCHS, lr = 1e-3, batch_size = min(10, N_TRAIN), reg_param = ρ_p, verbose = false,
+epochs = EPOCHS, lr = 1e-3, batch_size = min(10, N_TRAIN), verbose = false,
 )
 reg_bb, se_bb = evaluate_regret(nn_bb, prob_lp, X_te_s, eval_scen, oracle_costs)
 results[("Batched Barrier / h", bname)] = @sprintf("%.3f (%.3f) [%.1fs]", reg_bb, se_bb, t_bb)

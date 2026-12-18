@@ -21,24 +21,38 @@ function train_dfl!(
     n_samples = size(dataset.X, 2)
 
     schedule = (method isa SmoothedDFL || method isa BatchedBarrierDFL) ? method.schedule : [0.0]
-    epochs_per_stage = max(1, cld(epochs, length(schedule)))
-
-    current_epoch = 0
-    for μ_val in schedule
-        if reg_param isa JuMP.VariableRef
-            JuMP.set_parameter_value(reg_param, Float64(μ_val))
-        elseif reg_param isa Base.RefValue{Float64}
-            reg_param[] = Float64(μ_val)
-            obj_fn = JuMP.objective_function(prob.plan_model)
-            aff_part = obj_fn isa JuMP.QuadExpr ? obj_fn.aff : JuMP.AffExpr(0.0)
-            all_vars = vcat(prob.z_plan, prob.y_plan)
-            JuMP.@objective(prob.plan_model, Min, aff_part + Float64(μ_val) * sum(v^2 for v in all_vars))
+    epochs>0 && batch_size>0 && n_samples>0 || throw(ArgumentError("positive epochs, batch size and sample count required"))
+    all(M -> size(M,2)==n_samples,(dataset.Ξ,dataset.Z_star,dataset.Λ_star)) || throw(DimensionMismatch("dataset columns"))
+    if method isa Union{SmoothedDFL,BatchedBarrierDFL}
+        !isempty(schedule) && all(x->isfinite(x) && x>0,schedule) || throw(ArgumentError("expected positive finite continuation parameters"))
+        epochs >= length(schedule) || throw(ArgumentError("each continuation stage requires an epoch"))
+    end
+    if method isa BatchedBarrierDFL && isnothing(mats)
+        mats=extract_standard_form(prob;target=method.target)
+    end
+    if method isa SmoothedDFL
+        method.regularizer in (:quadratic,:log_barrier) || throw(ArgumentError("unknown regularizer"))
+        method.regularizer == :log_barrier && !(reg_param isa JuMP.VariableRef) && throw(ArgumentError("supply the parameter of a log-barrier planning objective"))
+    end
+    vars = [prob.z_plan;prob.y_plan]
+    automatic_qp = method isa SmoothedDFL && !(reg_param isa JuMP.VariableRef)
+    if automatic_qp
+        base_obj = objective_function(prob.plan_model)
+        if reg_param isa Base.RefValue && base_obj isa JuMP.QuadExpr
+            base_obj = base_obj - reg_param[] * sum(v^2 for v in vars)
         end
-
-        for _ in 1:epochs_per_stage
+    end
+    current_epoch = 0
+    for (stage, μ_val) in enumerate(schedule)
+        if method isa SmoothedDFL && reg_param isa JuMP.VariableRef
+            JuMP.set_parameter_value(reg_param,Float64(μ_val))
+        elseif automatic_qp
+            @objective(prob.plan_model, Min, base_obj + μ_val * sum(v^2 for v in vars))
+            reg_param isa Base.RefValue && (reg_param[]=μ_val)
+        end
+        stage_epochs = div(epochs,length(schedule)) + (stage <= rem(epochs,length(schedule)))
+        for _ in 1:stage_epochs
             current_epoch += 1
-            current_epoch > epochs && break
-
             perm = randperm(n_samples)
             epoch_loss = 0.0f0
 
@@ -124,6 +138,7 @@ function evaluate_regret(
                 for s in 1:batch_size
             )
             F_star = oracle_costs[b, ctx]
+            iszero(F_star) && throw(DomainError(F_star,"relative regret requires a nonzero oracle cost"))
             ctx_reg += 100.0 * (F_hat - F_star) / abs(F_star)
         end
         regrets[ctx] = ctx_reg / n_batches

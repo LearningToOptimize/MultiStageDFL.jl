@@ -1,10 +1,11 @@
 module MultiStageDFLExaModelsExt
 
-using MultiStageDFL
-using ExaModels
-using MadNLP
-using KernelAbstractions
-using LinearAlgebra
+import MultiStageDFL
+import ExaModels
+import MadNLP
+import KernelAbstractions
+using KernelAbstractions: CPU
+using LinearAlgebra: dot
 
 function solve_batched_exa_barrier(
     mats::MultiStageDFL.StandardFormTwoStageMatrices,
@@ -14,40 +15,17 @@ function solve_batched_exa_barrier(
     backend = CPU(),
 )
     m1, n1 = size(mats.A)
-    m2, n2 = size(mats.T)
+    m2, n2 = size(mats.W)
     B = size(Θ_batch, 2)
 
-    H_batch = repeat(reshape(mats.h_base, :, 1), 1, B)
-    if target === :h
-        if length(mats.h_param_indices) == size(Θ_batch, 1)
-            H_batch[mats.h_param_indices, :] .= Θ_batch
-        elseif size(Θ_batch, 1) == m2
-            H_batch .= Θ_batch
-        else
-            throw(DimensionMismatch(
-                "Cannot map $(size(Θ_batch, 1))-dimensional h prediction to $m2 standard-form rows",
-            ))
-        end
-    end
-
-    Q_batch = repeat(reshape(mats.q_base, :, 1), 1, B)
-    if target === :q
-        if length(mats.q_param_indices) == size(Θ_batch, 1)
-            Q_batch[mats.q_param_indices, :] .= Θ_batch
-        elseif size(Θ_batch, 1) == n2
-            Q_batch .= Θ_batch
-        else
-            throw(DimensionMismatch(
-                "Cannot map $(size(Θ_batch, 1))-dimensional q prediction to $n2 second-stage variables",
-            ))
-        end
-    elseif target !== :h
-        throw(ArgumentError("Unsupported target :$target; expected :h or :q"))
-    end
+    μ > 0 || throw(DomainError(μ,"expected positive barrier weight"))
+    h0,q0,H,Q = MultiStageDFL._forecast_maps(mats,target,size(Θ_batch,1))
+    H_batch = h0 .+ H*Θ_batch
+    Q_batch = q0 .+ Q*Θ_batch
 
     core = ExaModels.ExaCore(Float64; backend = backend)
-    core, z = ExaModels.add_var(core, 1:n1, 1:B; lvar = 1e-8)
-    core, y = ExaModels.add_var(core, 1:n2, 1:B; lvar = 1e-8)
+    core, z = ExaModels.add_var(core, 1:n1, 1:B; lvar = 0.0, start = 1.0)
+    core, y = ExaModels.add_var(core, 1:n2, 1:B; lvar = 0.0, start = 1.0)
     core, c_data = ExaModels.add_par(core, mats.c)
     core, q_data = ExaModels.add_par(core, Q_batch)
     core, h_data = ExaModels.add_par(core, H_batch)
@@ -88,11 +66,12 @@ function solve_batched_exa_barrier(
 
     model = ExaModels.ExaModel(core)
     res = MadNLP.madnlp(model; print_level = MadNLP.ERROR)
+    res.status in (MadNLP.SOLVE_SUCCEEDED,MadNLP.SOLVED_TO_ACCEPTABLE_LEVEL) || error("MadNLP barrier solve failed: $(res.status)")
     z_sol = Array(ExaModels.solution(res, z))
     y_sol = Array(ExaModels.solution(res, y))
     objective_values = [
-        dot(mats.c, view(z_sol, :, b)) +
-        dot(view(Q_batch, :, b), view(y_sol, :, b)) -
+        mats.objective_constant + dot(mats.c, view(z_sol, :, b) + mats.z_shift) +
+        dot(view(Q_batch, :, b), view(y_sol, :, b) + mats.y_shift) -
         μ * (sum(log, view(z_sol, :, b)) + sum(log, view(y_sol, :, b)))
         for b in 1:B
     ]
