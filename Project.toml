@@ -1,0 +1,60 @@
+name = "MultiStageDFL"
+uuid = "a8f4c120-9b3e-4d1a-8f72-3c9e5b1d04a2"
+version = "0.1.0"
+authors = ["LearningToOptimize Contributors"]
+
+[deps]
+ChainRulesCore = "d360d2e6-b24c-11e9-a2a3-2a2ae2dbcce4"
+Clarabel = "61c947e1-3e6d-4ee4-985a-eec8c727bd6e"
+DiffOpt = "930fe3bc-9c6b-11ea-2d94-6184641e85e7"
+Flux = "587475ba-b771-5e3f-ad9e-33799f191a9c"
+HiGHS = "87dc4568-4c63-4d18-b0c0-bb2238e4078b"
+JuMP = "4076af6c-e467-56ae-b986-b466b2749572"
+KernelAbstractions = "63c18a36-062a-441e-b654-da1e3ab1ce7c"
+LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
+MathOptInterface = "b8f27783-ece8-5eb3-8dc8-9495eed66fee"
+ParametricOptInterface = "0ce4ce61-57bf-432b-a095-efac525d185e"
+Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
+Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
+
+[weakdeps]
+LearningToOptimize = "e1d8bfa7-c465-446a-84b9-451470f6e76c"
+ExaModels = "1037b233-b668-4ce9-9b63-f9f681f55dd2"
+MadNLP = "2621e9c9-9eb4-46b1-8089-e8c72242dfb6"
+
+[extensions]
+MultiStageDFLExaModelsExt = ["ExaModels", "MadNLP"]
+MultiStageDFLL2OCoreExt = "LearningToOptimize"
+
+[compat]
+Aqua = "0.8"
+ExplicitImports = "1"
+JET = "0.9, 0.10, 0.11, 0.12, 0.13"
+LearningToOptimize = "1.1"
+Test = "1"
+ChainRulesCore = "1.27.0"
+Clarabel = "0.11.1"
+DiffOpt = "0.6.2"
+ExaModels = "0.15.0"
+Flux = "0.16.16"
+HiGHS = "1.29.1"
+JuMP = "1.33.0"
+KernelAbstractions = "0.10.9"
+LinearAlgebra = "1"
+MadNLP = "0.12.1"
+MathOptInterface = "1.53"
+ParametricOptInterface = "0.15.4"
+Random = "1"
+Statistics = "1"
+julia = "1.10"
+
+[extras]
+Aqua = "4c88cf16-eb10-579e-8560-4a9242c79595"
+ExplicitImports = "7d51a73a-1435-4ff3-83d9-f097790105c7"
+JET = "c3a54625-cd67-489e-a8e7-0a5a0ff4e31b"
+ExaModels = "1037b233-b668-4ce9-9b63-f9f681f55dd2"
+MadNLP = "2621e9c9-9eb4-46b1-8089-e8c72242dfb6"
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[targets]
+test = ["Test", "ExaModels", "MadNLP", "Aqua", "ExplicitImports", "JET"]

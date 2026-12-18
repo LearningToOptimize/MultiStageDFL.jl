@@ -1,0 +1,13 @@
+[deps]
+DecisionRules = "47937410-f832-486f-8300-12c95b225dfc"
+Flux = "587475ba-b771-5e3f-ad9e-33799f191a9c"
+HiGHS = "87dc4568-4c63-4d18-b0c0-bb2238e4078b"
+JuMP = "4076af6c-e467-56ae-b986-b466b2749572"
+MultiStageDFL = "a8f4c120-9b3e-4d1a-8f72-3c9e5b1d04a2"
+
+[sources]
+MultiStageDFL = {path = "../.."}
+DecisionRules = {url = "https://github.com/LearningToOptimize/DecisionRules.jl", rev = "182a6d848d6fefc930b2267ae2c6e21463d043b4"}
+
+[compat]
+julia = "1.12"
