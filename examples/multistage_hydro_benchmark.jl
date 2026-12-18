@@ -8,6 +8,7 @@ using MultiStageDFL
 using JuMP, HiGHS, Flux
 using Random, Statistics, LinearAlgebra
 
+const SMOKE_TEST = get(ENV, "DFL_SMOKE_TEST", "false") == "true"
 Random.seed!(1)
 
 const T_STAGES = 4
@@ -36,8 +37,8 @@ function sample_hydro_trajectories(n_samples::Int)
     return X, H_traj
 end
 
-X_tr, H_tr = sample_hydro_trajectories(120)
-X_te, H_te = sample_hydro_trajectories(40)
+X_tr, H_tr = sample_hydro_trajectories(SMOKE_TEST ? 8 : 120)
+X_te, H_te = sample_hydro_trajectories(SMOKE_TEST ? 4 : 40)
 
 μ_X, σ_X = mean(X_tr, dims = 2), std(X_tr, dims = 2)
 X_tr_s = Float32.((X_tr .- μ_X) ./ σ_X)
@@ -102,7 +103,7 @@ t_train = @elapsed train_multistage_dfl!(
     nn,
     ms_prob,
     ms_ds;
-    epochs = 80,
+    epochs = SMOKE_TEST ? 3 : 80,
     lr = 1e-3,
     batch_size = 8,
 )

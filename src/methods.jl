@@ -194,6 +194,14 @@ struct StandardFormTwoStageMatrices
 end
 
 function StandardFormTwoStageMatrices(A, b, c, T, W, h, q, hi, qi)
+    size(A) == (length(b), length(c)) &&
+    size(T) == (length(h), length(c)) &&
+    size(W) == (length(h), length(q)) ||
+        throw(DimensionMismatch("incompatible LP matrix and vector dimensions"))
+    for (indices, base) in ((hi, h), (qi, q))
+        allunique(indices) && all(i -> i in eachindex(base), indices) ||
+            throw(ArgumentError("parameter indices must be unique and in bounds"))
+    end
     return StandardFormTwoStageMatrices(
         A,
         b,

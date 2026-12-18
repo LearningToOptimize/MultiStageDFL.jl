@@ -16,6 +16,9 @@ function closed_form_barrier_vjp(
     n_y = length(y_hat)
     n_h = size(mats.T, 1)
     n_b = size(mats.A, 1)
+    n_z == length(mats.c) && n_y == length(mats.q_base) && length(g_z) <= n_z || throw(
+        DimensionMismatch("primal or cotangent dimensions do not match the planning LP"),
+    )
 
     μ > 0 && all(>(0), z_hat) && all(>(0), y_hat) ||
         throw(DomainError(μ, "expected an interior positive-barrier solution"))
@@ -64,6 +67,9 @@ function batched_barrier_loss(
     μ::Float64,
 )
     m = mats === nothing ? extract_standard_form(prob; target = method.target) : mats
+    size(Θ_hat, 2) == size(Ξ_real, 2) && size(Θ_hat, 2)>0 || throw(
+        DimensionMismatch("a nonempty batch requires one realized scenario per prediction"),
+    )
     Θ_cpu = Float64.(Array(Θ_hat))
     Ξ_cpu = Float64.(Array(Ξ_real))
     Z_hat, _, _ = solve_batched_barrier(m, Θ_cpu, μ, method.target, method.backend)
@@ -159,6 +165,9 @@ function ChainRulesCore.rrule(
     μ::Float64,
 )
     m = mats === nothing ? extract_standard_form(prob; target = method.target) : mats
+    size(Θ_hat, 2) == size(Ξ_real, 2) && size(Θ_hat, 2)>0 || throw(
+        DimensionMismatch("a nonempty batch requires one realized scenario per prediction"),
+    )
     Θ_cpu = Float64.(Array(Θ_hat))
     Ξ_cpu = Float64.(Array(Ξ_real))
     B = size(Θ_cpu, 2)

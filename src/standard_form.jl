@@ -72,7 +72,9 @@ function extract_standard_form(prob::TwoStageDFLProblem; target::Symbol = :h)
         F == AffExpr && S <: Union{MOI.EqualTo,MOI.LessThan,MOI.GreaterThan,MOI.Interval} ||
             throw(ArgumentError("unsupported constraint type $F in $S"))
         for ref in all_constraints(model, F, S)
-            f, set = constraint_object(ref).func, constraint_object(ref).set
+            row = constraint_object(ref)
+            f = row.func::AffExpr
+            set = row.set
             a, H = zeros(n), zeros(k)
             c = constant(f)
             for (coef, v) in linear_terms(f)

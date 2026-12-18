@@ -16,8 +16,10 @@ makedocs(
     ],
 )
 
-deploydocs(;
-    repo = "github.com/LearningToOptimize/MultiStageDFL.jl",
-    devbranch = "main",
-    push_preview = true,
-)
+if get(ENV, "DOCUMENTER_DEPLOY", "false") == "true"
+    deploydocs(;
+        repo = "github.com/LearningToOptimize/MultiStageDFL.jl",
+        devbranch = "main",
+        push_preview = true,
+    )
+end

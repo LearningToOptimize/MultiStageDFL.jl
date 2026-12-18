@@ -86,3 +86,11 @@ first-stage coordinates before assessment.
   remaining trajectory with realized inflows. Its metric is a perfect-information
   continuation benchmark. A constant-forecast baseline is reported alongside
   learned forecasts.
+
+## LearningToOptimize integration
+
+Loading both packages enables
+`LearningToOptimize.ProblemIterator(problem, forecasts)`. Each forecast row
+corresponds to one planning parameter and each column to one instance. The
+iterator uses the existing planning model. The optional integration test exercises
+this adapter against LearningToOptimize and its L2OCore subpackage.

@@ -2,6 +2,7 @@ using Aqua, ExplicitImports, JET
 
 @testset "Package quality" begin
     Aqua.test_all(MultiStageDFL)
+    @test check_all_qualified_accesses_via_owners(MultiStageDFL) === nothing
     for mod in
         (MultiStageDFL, Base.get_extension(MultiStageDFL, :MultiStageDFLExaModelsExt))
         @test check_no_implicit_imports(mod) === nothing

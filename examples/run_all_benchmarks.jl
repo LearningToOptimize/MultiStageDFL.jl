@@ -14,10 +14,10 @@ using Random, Statistics, LinearAlgebra, Printf
 Random.seed!(1)
 
 const SMOKE_TEST = get(ENV, "DFL_SMOKE_TEST", "false") == "true"
-const N_TRAIN = SMOKE_TEST ? 20 : 100
+const N_TRAIN = SMOKE_TEST ? 6 : 100
 const N_TEST = SMOKE_TEST ? 5 : 30
 const N_BATCHES = SMOKE_TEST ? 2 : 5
-const BATCH_SIZE = SMOKE_TEST ? 20 : 100
+const BATCH_SIZE = SMOKE_TEST ? 6 : 100
 const EPOCHS = SMOKE_TEST ? 3 : 80
 
 if SMOKE_TEST
@@ -44,7 +44,7 @@ end
 # Benchmark 1: Resource Allocation (n1=20, n2=680, m2=50)
 # ==============================================================================
 function setup_resource_allocation()
-    n_res, n_cls = 20, 30
+    n_res, n_cls = SMOKE_TEST ? (3, 4) : (20, 30)
     c_res = 1.0 .+ 2.0 .* rand(n_res)
     p_unmet = 10.0 .+ 15.0 .* rand(n_cls)
     γ_yield = 0.8 .+ 0.4 .* rand(n_res)
@@ -162,7 +162,7 @@ end
 # Benchmark 2: Shipment Planning (h) (n1=4, n2=68, m2=16)
 # ==============================================================================
 function setup_shipment_h()
-    n_wh, n_loc = 4, 12
+    n_wh, n_loc = SMOKE_TEST ? (2, 3) : (4, 12)
     wh_c, loc_c = rand(n_wh, 2), rand(n_loc, 2)
     c_ship = [10.0 * norm(wh_c[i, :] - loc_c[j, :]) for i = 1:n_wh, j = 1:n_loc]
     α = 50.0 .+ 5.0 .* randn(n_loc)

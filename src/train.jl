@@ -44,8 +44,8 @@ function train_dfl!(
     end
     vars = [prob.z_plan; prob.y_plan]
     automatic_qp = method isa SmoothedDFL && !(reg_param isa JuMP.VariableRef)
+    base_obj = objective_function(prob.plan_model)
     if automatic_qp
-        base_obj = objective_function(prob.plan_model)
         if reg_param isa Base.RefValue && base_obj isa JuMP.QuadExpr
             base_obj = base_obj - reg_param[] * sum(v^2 for v in vars)
         end

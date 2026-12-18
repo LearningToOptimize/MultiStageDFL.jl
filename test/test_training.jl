@@ -157,3 +157,28 @@ end
     train_multistage_dfl!(nn, prob, train_ds; epochs = 1, verbose = false)
     @test f(nn([1.0f0])) < before
 end
+
+@testset "Independent batch assessment and relative regret" begin
+    plan = Model(HiGHS.Optimizer)
+    set_silent(plan)
+    @variable(plan, z >= 0)
+    @variable(plan, y >= 0)
+    @variable(plan, h in Parameter(0.0))
+    @constraint(plan, z == h)
+    @objective(plan, Min, z + y)
+    prob = wrap_plan(plan, z, [y], [h])
+    # Cost 3z, forecasts 1 and 2, oracle values 2 and 4 in each batch.
+    oracle = [2.0 4.0; 2.0 4.0]
+    inputs = [1.0 2.0]
+    scenarios = zeros(1, 3, 2, 2)
+    @test evaluate_regret(identity, prob, inputs, scenarios, oracle) == (50.0, 0.0)
+    @test_throws DomainError evaluate_regret(
+        identity,
+        prob,
+        inputs,
+        scenarios,
+        zero(oracle),
+    )
+    @test_throws DimensionMismatch solve_assess!(prob, Float64[], [1.0])
+    @test_throws ErrorException solve_plan!(prob, [-1.0])
+end

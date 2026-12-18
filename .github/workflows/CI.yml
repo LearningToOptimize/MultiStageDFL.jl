@@ -64,6 +64,14 @@ jobs:
             include("examples/run_all_benchmarks.jl")
           '
 
+      - name: Exercise stochastic application examples
+        env:
+          DFL_SMOKE_TEST: "true"
+        run: |
+          for example in shipment_hq_benchmark random_yield_benchmark multistage_hydro_benchmark; do
+            julia --project=. "examples/${example}.jl"
+          done
+
   l2o:
     name: LearningToOptimize integration
     runs-on: ubuntu-latest

@@ -6,12 +6,13 @@ using MultiStageDFL
 using JuMP, HiGHS, Clarabel, DiffOpt, Flux
 using Random, Statistics, LinearAlgebra
 
+const SMOKE_TEST = get(ENV, "DFL_SMOKE_TEST", "false") == "true"
 Random.seed!(1)
 
 const n_wh = 4
 const n_loc = 12
-const N_train = 100
-const N_test = 30
+const N_train = SMOKE_TEST ? 4 : 100
+const N_test = SMOKE_TEST ? 3 : 30
 
 wh_coords = rand(n_wh, 2)
 loc_coords = rand(n_loc, 2)
@@ -123,7 +124,7 @@ train_dfl!(
     prob_hq,
     dataset_hq,
     BatchedBarrierDFL(schedule = [1.0, 0.1], target = :hq);
-    epochs = 80,
+    epochs = SMOKE_TEST ? 3 : 80,
     lr = 1e-4,
     batch_size = 10,
 )
