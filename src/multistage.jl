@@ -29,16 +29,16 @@ Given predicted trajectory `H_hat` of size `(n_h, T - 1)` for stages `t = 2..T`,
 solves the rolled-out single-trajectory LP and returns `(z_1*, Λ_pred, obj_val)`.
 """
 function solve_multistage_plan!(prob::MultiStageDFLProblem, H_hat::AbstractMatrix)
-    size(H_hat, 2)==prob.T-1 && all(p->length(p)==size(H_hat, 1), prob.θ_plan) ||
+    size(H_hat, 2) == prob.T - 1 && all(p -> length(p) == size(H_hat, 1), prob.θ_plan) ||
         throw(DimensionMismatch("forecast trajectory shape"))
-    for t = 2:prob.T
-        for (p, val) in zip(prob.θ_plan[t-1], view(H_hat, :, t - 1))
+    for t in 2:prob.T
+        for (p, val) in zip(prob.θ_plan[t - 1], view(H_hat, :, t - 1))
             JuMP.set_parameter_value(p, Float64(val))
         end
     end
-    _solve_checked!(prob.plan_model; duals = true)
+    _solve_checked!(prob.plan_model; duals=true)
     z1_val = JuMP.value.(prob.z_plan[1])
-    Λ_pred = hcat([JuMP.dual.(ParameterRef.(prob.θ_plan[t-1])) for t = 2:prob.T]...)
+    Λ_pred = hcat([JuMP.dual.(ParameterRef.(prob.θ_plan[t - 1])) for t in 2:prob.T]...)
     return z1_val, Λ_pred, JuMP.objective_value(prob.plan_model)
 end
 
@@ -48,11 +48,7 @@ end
 Stores initial contexts `X` (`n_feat × N`), realized multi-stage trajectories
 `Ξ_traj` (`n_h × (T-1) × N`), and offline target stage duals `Λ_star` (`n_h × (T-1) × N`).
 """
-struct MultiStageDataset{
-    TX<:AbstractMatrix,
-    TΞ<:AbstractArray{<:Real,3},
-    TΛ<:AbstractArray{<:Real,3},
-}
+struct MultiStageDataset{TX<:AbstractMatrix,TΞ<:AbstractArray{<:Real,3},TΛ<:AbstractArray{<:Real,3}}
     X::TX
     Ξ_traj::TΞ
     Λ_star::TΛ
@@ -64,22 +60,19 @@ end
 Computes offline k-NN contextual trajectory duals `Λ_star[:, :, i]` across stages `2..T`.
 """
 function build_multistage_dataset(
-    prob::MultiStageDFLProblem,
-    X::AbstractMatrix,
-    Ξ_traj::AbstractArray{<:Real,3};
-    k::Int = 5,
+    prob::MultiStageDFLProblem, X::AbstractMatrix, Ξ_traj::AbstractArray{<:Real,3}; k::Int=5
 )
     X_cpu = Array(X)
     Ξ_cpu = Array(Ξ_traj)
     n_samples = size(X_cpu, 2)
     n_h, n_future, _ = size(Ξ_cpu)
-    k>0 && n_samples>0 || throw(ArgumentError("positive k and sample count required"))
-    n_future==prob.T-1 && size(Ξ_cpu, 3)==n_samples ||
+    k > 0 && n_samples > 0 || throw(ArgumentError("positive k and sample count required"))
+    n_future == prob.T - 1 && size(Ξ_cpu, 3) == n_samples ||
         throw(DimensionMismatch("trajectory shape"))
     Λ_star = zeros(Float32, n_h, n_future, n_samples)
 
-    for i = 1:n_samples
-        dists = [norm(X_cpu[:, i] - X_cpu[:, j]) for j = 1:n_samples]
+    for i in 1:n_samples
+        dists = [norm(X_cpu[:, i] - X_cpu[:, j]) for j in 1:n_samples]
         nbrs = partialsortperm(dists, 1:min(k, n_samples))
         λ_acc = zeros(Float64, n_h, n_future)
         for nbr in nbrs
@@ -98,9 +91,7 @@ Telescopic T-stage Fenchel–Young support loss:
 L_FY(ĥ_{2:T}; λ*_{2:T}) = V(ĥ_{2:T}) - ∑_{t=2}^T ⟨ĥ_t, λ*_t⟩.
 """
 function multistage_fy_loss(
-    prob::MultiStageDFLProblem,
-    h_hat_flat::AbstractVector,
-    λ_star_flat::AbstractVector,
+    prob::MultiStageDFLProblem, h_hat_flat::AbstractVector, λ_star_flat::AbstractVector
 )
     n_h = length(prob.θ_plan[1])
     H_hat = reshape(Array(h_hat_flat), n_h, prob.T - 1)
@@ -136,20 +127,20 @@ function train_multistage_dfl!(
     nn,
     prob::MultiStageDFLProblem,
     ds::MultiStageDataset;
-    epochs::Int = 80,
-    lr::Real = 1e-3,
-    batch_size::Int = 8,
-    verbose::Bool = true,
+    epochs::Int=80,
+    lr::Real=1e-3,
+    batch_size::Int=8,
+    verbose::Bool=true,
 )
     opt_state = setup(Adam(Float32(lr)), nn)
     n_samples = size(ds.X, 2)
 
-    for epoch = 1:epochs
+    for epoch in 1:epochs
         perm = randperm(n_samples)
         total_loss = 0.0f0
 
-        for start_idx = 1:batch_size:n_samples
-            b_idx = perm[start_idx:min(start_idx+batch_size-1, n_samples)]
+        for start_idx in 1:batch_size:n_samples
+            b_idx = perm[start_idx:min(start_idx + batch_size - 1, n_samples)]
             X_b = ds.X[:, b_idx]
 
             loss, grads = withgradient(nn) do m

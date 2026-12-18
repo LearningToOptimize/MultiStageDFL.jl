@@ -35,7 +35,7 @@ function TwoStageDFLProblem(;
     z_plan::AbstractVector{<:JuMP.VariableRef},
     y_plan::AbstractVector{<:JuMP.VariableRef},
     θ_plan::AbstractVector{<:JuMP.VariableRef},
-    h_plan_cons::AbstractVector{<:JuMP.ConstraintRef} = JuMP.ConstraintRef[],
+    h_plan_cons::AbstractVector{<:JuMP.ConstraintRef}=JuMP.ConstraintRef[],
     assess_model::JuMP.AbstractModel,
     z_assess::AbstractVector{<:JuMP.VariableRef},
     ξ_assess::AbstractVector{<:JuMP.VariableRef},
@@ -67,7 +67,7 @@ function solve_plan!(prob::TwoStageDFLProblem, θ_hat::AbstractVector)
     for (p, val) in zip(prob.θ_plan, θ_hat)
         JuMP.set_parameter_value(p, Float64(val))
     end
-    _solve_checked!(prob.plan_model; duals = !isempty(prob.h_plan_cons))
+    _solve_checked!(prob.plan_model; duals=!isempty(prob.h_plan_cons))
     z_val = JuMP.value.(prob.z_plan)
     y_val = JuMP.value.(prob.y_plan)
     λ_val = isempty(prob.h_plan_cons) ? Float64[] : JuMP.dual.(prob.h_plan_cons)
@@ -79,11 +79,7 @@ end
 
 Evaluates the exact downstream objective `c'z + Q(z, ξ_real)` on `prob.assess_model`.
 """
-function solve_assess!(
-    prob::TwoStageDFLProblem,
-    z_val::AbstractVector,
-    ξ_real::AbstractVector,
-)
+function solve_assess!(prob::TwoStageDFLProblem, z_val::AbstractVector, ξ_real::AbstractVector)
     length(z_val) == length(prob.z_assess) && length(ξ_real) == length(prob.ξ_assess) ||
         throw(DimensionMismatch("assessment input lengths"))
     for (p, val) in zip(prob.z_assess, z_val)
@@ -96,10 +92,10 @@ function solve_assess!(
     return dot(prob.first_stage_cost, z_val) + JuMP.objective_value(prob.assess_model)
 end
 
-function _solve_checked!(model; duals = false)
+function _solve_checked!(model; duals=false)
     optimize!(model)
-    assert_is_solved_and_feasible(model; dual = duals)
-    return
+    assert_is_solved_and_feasible(model; dual=duals)
+    return nothing
 end
 
 _assessment_gradient(prob) = prob.first_stage_cost + dual.(ParameterRef.(prob.z_assess))

@@ -92,4 +92,4 @@ jobs:
           Pkg.activate(; temp=true)
           Pkg.develop([PackageSpec(path=pwd()), PackageSpec(path="upstream/lib/L2OCore"), PackageSpec(path="upstream")])
           Pkg.add(["JuMP","HiGHS"])
-          include("test/test_l2o.jl")
+          include(joinpath(ENV["GITHUB_WORKSPACE"], "test", "test_l2o.jl"))

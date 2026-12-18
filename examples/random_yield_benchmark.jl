@@ -21,8 +21,8 @@ const β_reg = randn(3, 5)
 function sample_yield_data(n_samples)
     X = randn(3, n_samples)
     Y_list = Vector{Matrix{Float64}}(undef, n_samples)
-    for s = 1:n_samples
-        logits = [α_reg[r] + 4.0 * dot(β_reg[:, r], X[:, s]) for r = 1:5]
+    for s in 1:n_samples
+        logits = [α_reg[r] + 4.0 * dot(β_reg[:, r], X[:, s]) for r in 1:5]
         probs = exp.(logits .- maximum(logits))
         probs ./= sum(probs)
         regime = findfirst(cumsum(probs) .>= rand())
@@ -38,8 +38,8 @@ X_train, Y_train = sample_yield_data(N_train)
 X_test, Y_test = sample_yield_data(N_test)
 Y_bar = mean(Y_train)
 
-μ_X = mean(X_train, dims = 2)
-σ_X = std(X_train, dims = 2)
+μ_X = mean(X_train; dims=2)
+σ_X = std(X_train; dims=2)
 X_train_std = Float32.((X_train .- μ_X) ./ σ_X)
 X_test_std = Float32.((X_test .- μ_X) ./ σ_X)
 
@@ -68,23 +68,20 @@ set_silent(assess_m)
 @constraint(assess_m, Y_param * v_a + sp_a - sm_a .== 2.0 .- z_assess)
 @objective(assess_m, Min, 2.0 * sum(v_a) + 50.0 * sum(sp_a) + 0.1 * sum(sm_a))
 
-prob_yield = TwoStageDFLProblem(
-    plan_model = plan_m,
-    z_plan = z_plan,
-    y_plan = y_all,
-    θ_plan = q_hat,
-    assess_model = assess_m,
-    z_assess = z_assess,
-    ξ_assess = vec(Y_param),
-    first_stage_cost = ones(n_prod),
+prob_yield = TwoStageDFLProblem(;
+    plan_model=plan_m,
+    z_plan=z_plan,
+    y_plan=y_all,
+    θ_plan=q_hat,
+    assess_model=assess_m,
+    z_assess=z_assess,
+    ξ_assess=vec(Y_param),
+    first_stage_cost=ones(n_prod),
 )
 
 Ξ_train = hcat([vec(Y_s) for Y_s in Y_train]...)
 dataset_yield = SolverLabeledDataset(
-    X_train_std,
-    Ξ_train,
-    zeros(Float32, n_prod, N_train),
-    zeros(Float32, 0, N_train),
+    X_train_std, Ξ_train, zeros(Float32, n_prod, N_train), zeros(Float32, 0, N_train)
 )
 
 pos_map(t) = 0.5f0 .* (t .+ sqrt.(t .^ 2 .+ 4.0f0))
@@ -100,8 +97,8 @@ train_dfl!(
     nn_yield,
     prob_yield,
     dataset_yield,
-    BatchedBarrierDFL(schedule = [1.0, 0.1, 0.01], target = :q);
-    epochs = SMOKE_TEST ? 3 : 80,
-    lr = 1e-3,
-    batch_size = 10,
+    BatchedBarrierDFL(; schedule=[1.0, 0.1, 0.01], target=:q);
+    epochs=SMOKE_TEST ? 3 : 80,
+    lr=1e-3,
+    batch_size=10,
 )

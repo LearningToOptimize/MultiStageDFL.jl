@@ -19,9 +19,8 @@ jobs:
         shell: julia --color=yes {0}
         run: |
           using Pkg
-          Pkg.add(PackageSpec(name = "JuliaFormatter", version = "2"))
+          Pkg.activate(; temp = true)
+          Pkg.add(PackageSpec(name = "JuliaFormatter", version = v"2.14.12"))
           using JuliaFormatter
-          if !format(["src", "ext", "examples", "test", "docs"]; verbose = true, overwrite = false)
-              run(`git diff`)
-              error("Some files are not formatted; run `using JuliaFormatter; format(\".\")`.")
-          end
+          format(["src", "ext", "examples", "test", "docs"]; verbose = true)
+          run(`git diff --exit-code -- src ext examples test docs`)

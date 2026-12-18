@@ -8,8 +8,8 @@ SPOPlusDFL), regularized interior-point homotopy (SmoothedDFL,
 BatchedBarrierDFL), and telescopic multi-stage extensions (MultiStageDFLProblem).
 """
 module MultiStageDFL
-import HiGHS
-import JuMP
+using HiGHS: HiGHS
+using JuMP: JuMP
 using JuMP:
     @constraint,
     @objective,
@@ -44,11 +44,11 @@ using JuMP:
     value
 import MathOptInterface as MOI
 import ParametricOptInterface as POI
-import DiffOpt
-import ChainRulesCore
+using DiffOpt: DiffOpt
+using ChainRulesCore: ChainRulesCore
 using ChainRulesCore: NoTangent
 using Flux: Adam, setup, update!, withgradient
-import Clarabel
+using Clarabel: Clarabel
 using KernelAbstractions: CPU
 using LinearAlgebra: Symmetric, cholesky, dot, norm
 using Statistics: mean, std

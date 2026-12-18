@@ -17,8 +17,7 @@ struct SmoothedDFL <: AbstractDFLMethod
     regularizer::Symbol
     schedule::Vector{Float64}
 end
-SmoothedDFL(reg::Symbol = :quadratic; schedule::Vector{Float64} = [1e-2]) =
-    SmoothedDFL(reg, schedule)
+SmoothedDFL(reg::Symbol=:quadratic; schedule::Vector{Float64}=[1e-2]) = SmoothedDFL(reg, schedule)
 """
 FenchelYoungDFL()
 Barrier-free convex dual-support surrogate loss for right-hand-side / demand learning:
@@ -31,8 +30,9 @@ Barrier-free convex primal-support surrogate loss for second-stage cost learning
 L = V(q) - V(2q̂ - q) + 2⟨q̂ - q, y*(q)⟩, with subgradient 2(y*(q) - y*(2q̂ - q)).
 """
 struct SPOPlusDFL <: AbstractDFLMethod end
-_to_device(arr::AbstractArray, ref::AbstractArray) =
-    copyto!(similar(ref, eltype(ref), size(arr)), eltype(ref).(arr))
+function _to_device(arr::AbstractArray, ref::AbstractArray)
+    return copyto!(similar(ref, eltype(ref), size(arr)), eltype(ref).(arr))
+end
 _to_device(arr::AbstractArray, ref::Array) = convert(Array{eltype(ref)}, Array(arr))
 """
 dfl_loss(method::AbstractDFLMethod, prob::TwoStageDFLProblem, θ_hat, ξ_real, z_star, λ_star)
@@ -69,11 +69,7 @@ function ChainRulesCore.rrule(
     grad_h = _to_device(λ_pred .- λ_cpu, h_hat)
     function fy_pullback(Δy)
         return NoTangent(),
-        NoTangent(),
-        NoTangent(),
-        Δy .* grad_h,
-        NoTangent(),
-        NoTangent(),
+        NoTangent(), NoTangent(), Δy .* grad_h, NoTangent(), NoTangent(),
         NoTangent()
     end
     return loss_val, fy_pullback
@@ -111,11 +107,7 @@ function ChainRulesCore.rrule(
     grad_q = _to_device(gradient, q_hat)
     function spo_pullback(Δy)
         return NoTangent(),
-        NoTangent(),
-        NoTangent(),
-        Δy .* grad_q,
-        NoTangent(),
-        NoTangent(),
+        NoTangent(), NoTangent(), Δy .* grad_q, NoTangent(), NoTangent(),
         NoTangent()
     end
     return loss_val, spo_pullback
@@ -132,9 +124,7 @@ function dfl_loss(
     return eltype(θ_hat)(solve_assess!(prob, z, Array(ξ_real)))
 end
 function _diffopt_forward_backward(
-    prob::TwoStageDFLProblem,
-    θ_hat::AbstractVector,
-    ξ_real::AbstractVector,
+    prob::TwoStageDFLProblem, θ_hat::AbstractVector, ξ_real::AbstractVector
 )
     θ_cpu = Array(θ_hat)
     ξ_cpu = Array(ξ_real)
@@ -145,8 +135,7 @@ function _diffopt_forward_backward(
         MOI.set(prob.plan_model, DiffOpt.ReverseVariablePrimal(), z_var, g_z[i])
     end
     DiffOpt.reverse_differentiate!(prob.plan_model)
-    grad_θ_cpu =
-        [MOI.get(prob.plan_model, DiffOpt.ReverseParameterValue(), p) for p in prob.θ_plan]
+    grad_θ_cpu = [MOI.get(prob.plan_model, DiffOpt.ReverseParameterValue(), p) for p in prob.θ_plan]
     return eltype(θ_hat)(loss_val), _to_device(grad_θ_cpu, θ_hat)
 end
 function ChainRulesCore.rrule(
@@ -161,11 +150,7 @@ function ChainRulesCore.rrule(
     loss_val, grad_θ = _diffopt_forward_backward(prob, θ_hat, ξ_real)
     function diffopt_pullback(Δy)
         return NoTangent(),
-        NoTangent(),
-        NoTangent(),
-        Δy .* grad_θ,
-        NoTangent(),
-        NoTangent(),
+        NoTangent(), NoTangent(), Δy .* grad_θ, NoTangent(), NoTangent(),
         NoTangent()
     end
     return loss_val, diffopt_pullback
@@ -204,23 +189,11 @@ function StandardFormTwoStageMatrices(A, b, c, T, W, h, q, hi, qi)
             throw(ArgumentError("parameter indices must be unique and in bounds"))
     end
     return StandardFormTwoStageMatrices(
-        A,
-        b,
-        c,
-        T,
-        W,
-        h,
-        q,
-        hi,
-        qi,
-        nothing,
-        zeros(length(c)),
-        zeros(length(q)),
-        0.0,
+        A, b, c, T, W, h, q, hi, qi, nothing, zeros(length(c)), zeros(length(q)), 0.0
     )
 end
 
-StandardFormTwoStageMatrices(
+function StandardFormTwoStageMatrices(
     A::Matrix{Float64},
     b::Vector{Float64},
     c::Vector{Float64},
@@ -228,17 +201,11 @@ StandardFormTwoStageMatrices(
     W::Matrix{Float64},
     h_base::Vector{Float64},
     q_base::Vector{Float64},
-) = StandardFormTwoStageMatrices(
-    A,
-    b,
-    c,
-    T,
-    W,
-    h_base,
-    q_base,
-    collect(eachindex(h_base)),
-    collect(eachindex(q_base)),
 )
+    return StandardFormTwoStageMatrices(
+        A, b, c, T, W, h_base, q_base, collect(eachindex(h_base)), collect(eachindex(q_base))
+    )
+end
 
 """
     BatchedBarrierDFL(; schedule=[0.1,0.01], target=:h, backend=CPU())
@@ -255,12 +222,10 @@ struct BatchedBarrierDFL{B,F} <: AbstractDFLMethod
     assessment::F
 end
 
-BatchedBarrierDFL(schedule, target, backend) =
-    BatchedBarrierDFL(schedule, target, backend, nothing)
+BatchedBarrierDFL(schedule, target, backend) = BatchedBarrierDFL(schedule, target, backend, nothing)
 
-BatchedBarrierDFL(;
-    schedule::Vector{Float64} = [1e-1, 1e-2],
-    target::Symbol = :h,
-    backend = CPU(),
-    assessment = nothing,
-) = BatchedBarrierDFL(schedule, target, backend, assessment)
+function BatchedBarrierDFL(;
+    schedule::Vector{Float64}=[1e-1, 1e-2], target::Symbol=:h, backend=CPU(), assessment=nothing
+)
+    return BatchedBarrierDFL(schedule, target, backend, assessment)
+end

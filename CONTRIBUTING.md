@@ -13,9 +13,14 @@ docstrings, keep batch samples in columns, and derive each new method in the
 theory guide. Include a small seeded mathematical test, an independent solver
 or analytic reference, and a public training or inference test. Load optional
 solver dependencies in extensions. The package suite includes Aqua, ExplicitImports
-and JET. Format Julia sources with JuliaFormatter 2 and the repository configuration.
+and JET. We follow the BlueStyle settings used by L2ODLL.jl, with a 100-column
+margin and `in` for loops. To reproduce CI formatting, run the pinned formatter
+from the repository root.
 
 ```julia
+using Pkg
+Pkg.activate(; temp = true)
+Pkg.add(PackageSpec(name = "JuliaFormatter", version = v"2.14.12"))
 using JuliaFormatter
 format(["src", "ext", "examples", "test", "docs"])
 ```
