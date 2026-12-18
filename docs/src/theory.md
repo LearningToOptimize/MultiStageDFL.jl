@@ -428,6 +428,10 @@ rolling policy satisfies the **pathwise** bound
 \sum_{t=1}^T c_t^\top z_t
 \le L_{\rm cascade}=V_1+\sum_{t=2}^T\rho_t(d^t).
 ```
+
+For the original formulation and theoretical analysis of the multistage support
+surrogate, see Hornewall et al. (2026, in preparation).
+
 For three stages the two corrections are especially explicit:
 ```math
 \rho_2(h_2-\hat h_{2|1},\,\hat h_{3|2}-\hat h_{3|1})
