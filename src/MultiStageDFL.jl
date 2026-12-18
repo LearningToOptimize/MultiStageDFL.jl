@@ -4,7 +4,7 @@ Decision-Focused Learning (DFL) for Contextual Two-Stage and Multi-Stage
 Stochastic Programming in Julia.
 Provides unified ParametricOptInterface problem wrappers, offline solver-labeled
 dataset generation, barrier-free support-function surrogates (FenchelYoungDFL,
-SPOPlusDFL), regularized interior-point homotopy (SmoothedDFL,
+ResidualSupportDFL, SPOPlusDFL), regularized interior-point homotopy (SmoothedDFL,
 BatchedBarrierDFL), and telescopic multi-stage extensions (MultiStageDFLProblem).
 """
 module MultiStageDFL
@@ -49,7 +49,7 @@ using ChainRulesCore: ChainRulesCore
 using ChainRulesCore: NoTangent
 using Flux: Adam, setup, update!, withgradient
 using Clarabel: Clarabel
-using KernelAbstractions: CPU
+using KernelAbstractions: CPU, get_backend
 using LinearAlgebra: Symmetric, cholesky, dot, norm
 using Statistics: mean, std
 using Random: randperm
@@ -59,6 +59,8 @@ export TwoStageDFLProblem,
     ExactDiffOptDFL,
     SmoothedDFL,
     FenchelYoungDFL,
+    ResidualSupportDFL,
+    residual_support_loss,
     SPOPlusDFL,
     StandardFormTwoStageMatrices,
     BatchedBarrierDFL,
@@ -83,6 +85,7 @@ include("datasets.jl")
 include("methods.jl")
 include("gpu_batch.jl")
 include("standard_form.jl")
+include("residual_support.jl")
 include("multistage.jl")
 include("train.jl")
 end # module

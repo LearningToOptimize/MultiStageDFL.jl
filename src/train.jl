@@ -10,6 +10,36 @@ function train_dfl!(
     prob::TwoStageDFLProblem,
     dataset::SolverLabeledDataset,
     method::AbstractDFLMethod;
+    kwargs...,
+)
+    columns = size(dataset.X, 2)
+    all(M -> size(M, 2) == columns, (dataset.Z_star, dataset.Λ_star)) ||
+        throw(DimensionMismatch("dataset label columns"))
+    return _train_dfl!(nn, prob, dataset, method; kwargs...)
+end
+
+"""
+    train_dfl!(nn, prob, X, Ξ, method::ResidualSupportDFL; kwargs...)
+
+Train from raw context and realized RHS parameter columns. Place the model and
+both matrices on the selected backend. No offline labeling step is required.
+"""
+function train_dfl!(
+    nn,
+    prob::TwoStageDFLProblem,
+    X::AbstractMatrix,
+    Ξ::AbstractMatrix,
+    method::ResidualSupportDFL;
+    kwargs...,
+)
+    return _train_dfl!(nn, prob, (; X, Ξ), method; kwargs...)
+end
+
+function _train_dfl!(
+    nn,
+    prob,
+    dataset,
+    method::AbstractDFLMethod;
     epochs::Int=80,
     lr::Real=1e-3,
     batch_size::Int=1,
@@ -17,14 +47,17 @@ function train_dfl!(
     mats::Union{Nothing,StandardFormTwoStageMatrices}=nothing,
     verbose::Bool=true,
 )
+    if method isa ResidualSupportDFL
+        prob === method.problem ||
+            throw(ArgumentError("method was prepared for a different problem"))
+    end
     opt_state = setup(Adam(Float32(lr)), nn)
     n_samples = size(dataset.X, 2)
 
     schedule = (method isa SmoothedDFL || method isa BatchedBarrierDFL) ? method.schedule : [0.0]
     epochs > 0 && batch_size > 0 && n_samples > 0 ||
         throw(ArgumentError("positive epochs, batch size and sample count required"))
-    all(M -> size(M, 2) == n_samples, (dataset.Ξ, dataset.Z_star, dataset.Λ_star)) ||
-        throw(DimensionMismatch("dataset columns"))
+    size(dataset.Ξ, 2) == n_samples || throw(DimensionMismatch("dataset columns"))
     if method isa Union{SmoothedDFL,BatchedBarrierDFL}
         !isempty(schedule) && all(x -> isfinite(x) && x > 0, schedule) ||
             throw(ArgumentError("expected positive finite continuation parameters"))
@@ -70,7 +103,9 @@ function train_dfl!(
 
                     loss, grads = withgradient(nn) do model
                         Θ_hat = model(X_b)
-                        if method isa BatchedBarrierDFL
+                        if method isa ResidualSupportDFL
+                            return residual_support_loss(method, Θ_hat, dataset.Ξ[:, batch_idx])
+                        elseif method isa BatchedBarrierDFL
                             return batched_barrier_loss(
                                 method, prob, mats, Θ_hat, dataset.Ξ[:, batch_idx], μ_val
                             )

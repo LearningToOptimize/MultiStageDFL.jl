@@ -56,3 +56,16 @@ function trajectory_fixture()
         [[0.0] for _ in z],
     )
 end
+
+# The parameter enters with a non-unit coefficient; both signs of error are feasible.
+function residual_fixture()
+    model = Model(HiGHS.Optimizer)
+    set_silent(model)
+    @variable(model, 1 <= z <= 20)
+    @variable(model, shortage >= 0)
+    @variable(model, spill >= 0)
+    @variable(model, h in Parameter(0.0))
+    row = @constraint(model, z + shortage - spill == 1 + 2h)
+    @objective(model, Min, 4 + z + 3shortage)
+    return wrap_plan(model, z, [shortage, spill], [h], [row])
+end

@@ -38,3 +38,12 @@ data = build_labeled_dataset(problem, Float32[0 1], [0.5 2.0]; k=2)
 @assert all(==(2.0), data.Λ_star)
 data.Z_star
 ```
+
+The same model accepts raw RHS observations for residual-support training.
+At capacity 0.5, the forecast costs 1 and the second observation adds a
+shortage of 1.5 at cost 3. The mean upper bound is 3.25.
+
+```@example inventory
+method = ResidualSupportDFL(problem)
+@assert residual_support_loss(method, [0.5 0.5], [0.5 2.0]) ≈ 3.25
+```

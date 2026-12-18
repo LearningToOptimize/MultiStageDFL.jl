@@ -58,6 +58,33 @@ function test_device_training(device, ::Type{T}, tol) where {T}
     @test KernelAbstractions.get_backend(native_grad) == backend
     @test Array(native_grad) ≈ [0.5 0.75] atol = tol
 
+    # Plan value 5+2u, residual recourse 6 max(h-u,0).
+    # The two columns have opposite error signs and distinct sensitivities.
+    inventory = residual_fixture()
+    support = ResidualSupportDFL(inventory; backend)
+    observed = device(T[3 1])
+    support_loss(u, h) = residual_support_loss(support, u, h)
+    @test support_loss(X, observed) ≈ 14 atol = 2tol
+    gu, gh = Flux.gradient(support_loss, X, observed)
+    @test all(a -> KernelAbstractions.get_backend(a) == backend, (gu, gh))
+    @test Array(gu) ≈ [-2 1] atol = tol
+    @test Array(gh) ≈ [3 0] atol = tol
+    inventory_nn = Flux.Dense(device(zeros(Float32, 1, 1)), device(Float32[2]))
+    features_r = device(ones(Float32, 1, 3))
+    # A short final batch exercises the same entry point as a full batch.
+    train_dfl!(
+        inventory_nn,
+        inventory,
+        features_r,
+        device(fill(3.0f0, 1, 3)),
+        support;
+        epochs=1,
+        batch_size=2,
+        verbose=false,
+    )
+    @test KernelAbstractions.get_backend(inventory_nn.weight) == backend
+    @test all(Array(inventory_nn(features_r)) .> 2)
+
     # Joint parameters are direct (h,q). At c=q=1 the two shares are
     # equal, and dz/dq = (h/2)^2 / (2μ).
     joint_m = StandardFormTwoStageMatrices(

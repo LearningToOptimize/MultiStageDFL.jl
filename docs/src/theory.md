@@ -56,6 +56,138 @@ subdifferential. This need not identify a policy. For instance, with
 ``0\le z\le1``, first-stage cost ``2z`` and recourse ``3(h-z)_+``, every
 ``0<h<1`` has slope two and a different optimal decision ``z=h``.
 
+## Residual support from context–scenario pairs
+
+Fix a context and suppose the realized LP and the planner share ``A,b,c,T,W,q``.
+Only the right-hand side varies. Write ``Z=\{z\ge0:Az=b\}`` and use canonical
+(nonnegative, shifted) decision coordinates. For coupling-row values
+``r\in\mathbb R^{m_2}`` define
+```math
+\rho(r)=\min_{v\ge0,\,Wv=r} q^\top v
+       =\max_{W^\top\nu\le q} \nu^\top r,\qquad
+V(u)=\min_{z\in Z} c^\top z+\rho(u-Tz).
+```
+The second expression for ``\rho`` follows from LP duality. Assume finite
+attained optima at the arguments used below. A feasible realization and a
+feasible forecast can still have an infeasible signed difference. For example,
+``W=[1]`` allows positive demands but cannot serve a negative error.
+
+For predicted RHS ``u`` and observed RHS ``h`` use the sample loss
+```math
+L(u,h)=V(u)+\rho(h-u).
+```
+Take any planning optimizer ``z_u``. Adding feasible recourse vectors for
+``u-Tz_u`` and ``h-u`` gives a feasible vector for ``h-Tz_u``. Adding two
+optimal recourse vectors therefore gives
+```math
+c^\top z_u+\rho(h-Tz_u)
+\le c^\top z_u+\rho(u-Tz_u)+\rho(h-u)=L(u,h).
+```
+The loss is an upper bound in **cost units**. Subtracting a common
+forecast-independent benchmark gives the corresponding regret bound.
+
+### Calibration for reachable forecasts
+
+Let ``F(z)=c^\top z+\mathbb E[\rho(h-Tz)\mid x]`` have an optimizer ``z^*``,
+with finite conditional expectations. Suppose the allowed forecast set contains
+``u^*=Tz^*``. Since ``\rho(0)=0`` (finite homogeneous recourse),
+using ``z^*`` in its planning LP gives ``V(u^*)\le c^\top z^*``. Consequently
+```math
+F(z^*)\le F(z_u)\le\mathbb E[L(u,h)\mid x],\qquad
+\mathbb E[L(u^*,h)\mid x]\le F(z^*).
+```
+The minimum expected bound equals the optimal conditional cost. Excess
+surrogate risk bounds excess decision cost with constant one. Every minimizing
+forecast induces an optimal decision, including under planning ties. This
+certificate requires reachability of the **full canonical RHS**, including
+fixed coupling rows. With restricted outputs the sample bound still holds
+wherever finite, but tightness needs a separate argument. A shared network
+must also be able to realize suitable forecasts across contexts.
+
+### Forecast and observation subgradients
+
+The planning dual gives ``V(u)=\max_{(\eta,\lambda)\in D}(b^\top\eta+u^\top\lambda)``.
+Each optimal pair supplies a supporting affine function with slope ``\lambda``.
+Likewise an optimal residual dual ``\nu`` supports ``\rho`` at ``h-u``. Adding
+the two supporting inequalities proves convexity and gives a subgradient for
+any such choices. In coordinates ``u=h_0+H\theta``, ``h=h_0+H\xi`` with
+``H\in\mathbb R^{m_2\times d}``, the two partial subgradients are
+```math
+g_\theta=H^\top(\lambda-\nu),\qquad g_\xi=H^\top\nu.
+```
+The intercept cancels from the error. A constant objective shift enters the
+planning value once. A mean over ``B`` columns scales each gradient by ``1/B``.
+At a kink several duals can be optimal. On a convex forecast domain the convex
+first-order condition is sufficient for global optimality (include the normal
+cone for constrained forecasts). This conclusion follows directly from convexity.
+Stationarity in nonlinear network weights has no such guarantee. If ``W`` or
+``q`` varies with the realization, the two recourse vectors may use different
+technology or prices. The addition argument and calibration proof require a
+common recourse support function. For example, fix the decision at zero, let
+``W=[1]``, forecast zero and observe one. A planning unit price of 1 gives a
+residual loss of 1, while a realized unit price of 3 gives a cost of 3. An
+extension to random prices or technology needs an additional bound on realized
+recourse costs and a separate calibration argument.
+
+### Comparison with offline FY labels
+
+Consider inventory with cost ``z+3(h-z)_+`` and ``z\ge0``. For positive forecasts
+the planner orders ``z=u`` and ``V(u)=u``. With observations ``1,1,3,3,3`` the
+shared stochastic order is 3. First-stage stationarity gives an average
+compatible recourse dual of 1. The offline FY loss is therefore zero at every
+positive forecast. The residual loss is ``u+3(h-u)_+`` and equals the assessed
+cost in this example.
+
+| Forecast | Mean offline FY loss | Mean residual loss | Expected cost above optimum |
+|---|---:|---:|---:|
+| 1 | 0 | 4.6 | 1.6 |
+| 2 | 0 | 3.8 | 0.8 |
+| 3 | 0 | 3.0 | 0.0 |
+
+FY can reuse existing dual labels across runs and needs only a planning LP
+during an update. It can also apply when signed forecast errors have infeasible
+recourse. Residual support avoids estimating conditional dual targets and prices
+a second recourse block per observation. The example demonstrates different
+minimizers on one problem. Runtime and out-of-sample regret depend on the model,
+solver, hardware and data.
+
+### Held-out inventory results
+
+In a seeded CPU run, residual support achieved mean held-out decision regret
+of **0.00122 cost units**, compared with **1.20000** for offline FY. Both
+methods started from the same constant order of 2 and saw the same minibatches.
+
+| Method | Mean held-out regret (cost units) | Setup (s) | Training (s) | Setup + training (s) |
+|---|---:|---:|---:|---:|
+| Offline FY (`k=5`) | 1.20000 | 0.011 | 0.776 | 0.787 |
+| Residual support | 0.00122 | 0.046 | 0.177 | 0.224 |
+
+At context ``x``, demand is ``x+1`` with probability 0.4 and ``x+3`` with
+probability 0.6. Each of five training contexts (0, 0.25, 0.5, 0.75, 1)
+has two low and three high observations. The four held-out contexts are the
+midpoints between adjacent training contexts. The conditional optimum orders
+``x+3``. For each held-out context the benchmark solves both realized recourse
+problems, averages their costs with the stated probabilities, and subtracts the
+conditional optimum cost. The table reports the mean across the four contexts.
+
+With five neighbors per training context, FY receives a target slope of 1
+at every sample. Its initial positive forecast already has that slope. Residual
+support distinguishes the low and high observations and learns an order close
+to the conditional optimum. This example isolates the effect of a flat FY loss.
+It measures one small LP on one split.
+
+To reproduce the comparison, run from the repository root:
+
+```sh
+julia --project=. examples/residual_support_comparison.jl
+```
+
+The default run uses a single affine Flux layer, 35 epochs of Adam with learning
+rate 0.03, batch size 5 and shuffle seed 123. Setup includes either the complete
+FY labeling pass or construction of the residual LP workspace. Timings follow
+one warm-up epoch per method and exclude held-out evaluation. They vary with
+hardware and solver versions.
+
 ## Cost support loss
 
 Assume a fixed feasible set, objective ``c^\top z+q^\top y`` and a direct cost
@@ -161,6 +293,71 @@ The supporting inequality applied to the stacked RHS gives the stage subgradient
 column order. Offline neighbors supply averages of full-information trajectory
 sensitivities. Nonanticipative decisions must be shared across paths with the
 same observed history. The deterministic trajectory loss imposes no such constraints.
+
+### Residual support with sequential information
+
+The support construction extends to more stages. The choice of residual LP
+determines which decision problem is calibrated. If the entire future path is
+revealed after the first decision, stack the remaining transitions into one
+block lower-bidiagonal recourse matrix. The two-stage derivation then applies
+directly. With sequential observations, a correction at stage 2 must use only
+information available at stage 2.
+
+For a finite scenario tree conditional on the current context, let node ``n`` at
+stage ``t`` have probability ``p_n``, observed RHS ``h_n`` and parent ``a(n)``.
+Assume deterministic stage matrices and costs, canonical nonnegative variables,
+linear transitions and finite attained optima. Let ``u_t`` be a deterministic
+forecast for stage ``t`` and ``V_{\rm plan}(u)`` the deterministic trajectory
+planning value. Price the forecast errors with **one correction per history**:
+```math
+R(h-u)=\min_{e_n\ge0}\sum_{t=2}^T\sum_{n\in N_t}p_n c_t^\top e_n,
+\qquad
+W_t e_n+T_t e_{a(n)}=h_n-u_t,\quad e_{\rm root}=0.
+```
+Here ``N_t`` denotes the set of nodes at stage ``t``; the root correction is fixed
+at zero so the planned first decision is preserved. Given any optimal plan
+``\hat z_{1:T}``, set ``z_n=\hat z_t+e_n``. Adding the two transition equations
+gives the realized constraint at each node. Histories that have not branched
+share a decision. The constructed policy costs ``V_{\rm plan}(u)+R(h-u)``,
+which bounds the optimal expected continuation cost **including the root
+cost** for the induced root decision. An arbitrary continuation policy can
+cost more.
+
+Calibration follows by the same sandwich argument. For an optimal root decision
+``z_1^*`` suppose the forecast family contains ``u_2=T_2z_1^*`` and ``u_t=0``
+at all later stages, in full canonical row coordinates. The root decision
+``z_1^*`` followed by zero is feasible for this synthetic plan. At that forecast,
+the residual LP can use the optimal original continuation at every node.
+Their summed cost is at most the stochastic optimum. The preceding upper bound
+then gives equality and calibrates the induced **root action**. A guarantee for
+an entire rolling policy requires a corresponding optimal continuation at each
+visited history and state.
+
+With duals on “RHS minus left-hand side,” let ``\lambda_t`` be a planning row
+dual and ``\nu_n`` a dual of the residual tree LP as written. The stage
+subgradient of the summed value with respect to ``u_t`` is
+```math
+\lambda_t-\sum_{n\in N_t}\nu_n .
+```
+The residual RHS at each stage-``t`` node changes by ``-du_t``. Its dual already
+includes probability scaling from the weighted objective. For affine forecast
+parameters apply the transpose of the stacked RHS map to these stage blocks.
+
+**Why independent path solves can change the first action.** Pay ``a\ge0`` at
+stage 1 for capacity, choose ``s\in[0,1]`` at stage 2, and observe a fair binary
+demand ``D`` only at stage 3. The final LP pays ``4v`` with
+``v\ge0,\ v\ge D-s-a,\ v\ge s-D-a``. With foresight each path chooses ``s=D``,
+so the best root capacity is zero. With sequential information a single ``s``
+must serve both outcomes. Since ``\mathbb E|s-D|=1/2``, Jensen's inequality gives
+``\mathbb E v\ge(1/2-a)_+``, attained at ``s=1/2``. Minimizing
+``a+4(1/2-a)_+`` gives ``a=1/2``. Even the optimal first decision changes.
+
+The package implements `ResidualSupportDFL` for `TwoStageDFLProblem`. Its
+`MultiStageDFLProblem` training API currently implements trajectory FY. The
+tree residual above specifies a multistage formulation; evaluating it requires
+the branching histories and conditional probabilities (or an appropriate
+estimator). A batch of independent full-information path LPs computes a
+different recourse value.
 
 ## Model boundaries
 

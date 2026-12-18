@@ -1,6 +1,6 @@
 module MultiStageDFLL2OCoreExt
 
-using MultiStageDFL: TwoStageDFLProblem
+using MultiStageDFL: MultiStageDFL, TwoStageDFLProblem, ResidualSupportDFL
 using LearningToOptimize: LearningToOptimize
 using JuMP: JuMP
 
@@ -11,6 +11,27 @@ function LearningToOptimize.ProblemIterator(prob::TwoStageDFLProblem, parameters
         prob.θ_plan[i] => Float64.(view(parameters, i, :)) for i in eachindex(prob.θ_plan)
     )
     return LearningToOptimize.ProblemIterator(pairs)
+end
+
+# The iterator supplies data in instance order. Reconstruct the forecast rows
+# from the model's parameter order, independently of dictionary iteration.
+function MultiStageDFL.train_dfl!(
+    nn,
+    prob::TwoStageDFLProblem,
+    X::AbstractMatrix,
+    iterator::LearningToOptimize.ProblemIterator,
+    method::ResidualSupportDFL;
+    kwargs...,
+)
+    iterator.model === prob.plan_model ||
+        throw(ArgumentError("iterator belongs to a different planning model"))
+    Set(keys(iterator.pairs)) == Set(prob.θ_plan) ||
+        throw(ArgumentError("iterator parameters must match planning forecast parameters"))
+    size(X, 2) == length(iterator.ids) || throw(DimensionMismatch("context and iterator columns"))
+    scenarios = permutedims(hcat((iterator.pairs[p] for p in prob.θ_plan)...))
+    return MultiStageDFL.train_dfl!(
+        nn, prob, X, MultiStageDFL._to_device(scenarios, X), method; kwargs...
+    )
 end
 
 end # module

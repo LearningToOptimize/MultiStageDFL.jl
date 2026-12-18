@@ -100,4 +100,33 @@ function MultiStageDFL.solve_batched_barrier(
     )
 end
 
+# Solve the unsmoothed dual LP for every column. The equality multipliers
+# are primal variables of this model, so their sign follows the support formula.
+function MultiStageDFL._residual_multipliers(backend::KernelAbstractions.Backend, w, rhs)
+    core = ExaModels.ExaCore(; backend)
+    S = eltype(core.x0)
+    rows, cols = size(w.E)
+    batch = 1:size(rhs, 2)
+    core, π = ExaModels.add_var(core, 1:rows, batch)
+    core, r = ExaModels.add_par(core, MultiStageDFL._to_device(rhs, core.x0))
+    core, e = ExaModels.add_par(core, S.(w.E))
+    core, c = ExaModels.add_par(core, S.(w.costs))
+    core, _ = ExaModels.add_obj(
+        core, (-r[i, j] * π[i, j] for (i, j) in Iterators.product(1:rows, batch))
+    )
+    core, _ = ExaModels.add_con(
+        core,
+        (
+            ExaModels.exa_sum(i -> e[i, k] * π[i, j], 1:rows) - c[k] for
+            (k, j) in Iterators.product(1:cols, batch)
+        );
+        lcon=-Inf,
+        ucon=0.0,
+    )
+    res = MadNLP.madnlp(ExaModels.ExaModel(core); print_level=ERROR)
+    res.status in (SOLVE_SUCCEEDED, SOLVED_TO_ACCEPTABLE_LEVEL) ||
+        error("MadNLP residual-support solve failed: $(res.status)")
+    return MultiStageDFL._to_device(copy(ExaModels.solution(res, π)), rhs)
+end
+
 end # module

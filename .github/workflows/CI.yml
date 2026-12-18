@@ -68,7 +68,7 @@ jobs:
         env:
           DFL_SMOKE_TEST: "true"
         run: |
-          for example in shipment_hq_benchmark random_yield_benchmark multistage_hydro_benchmark; do
+          for example in shipment_hq_benchmark random_yield_benchmark multistage_hydro_benchmark residual_support_comparison; do
             julia --project=. "examples/${example}.jl"
           done
 
@@ -91,5 +91,5 @@ jobs:
           using Pkg
           Pkg.activate(; temp=true)
           Pkg.develop([PackageSpec(path=pwd()), PackageSpec(path="upstream/lib/L2OCore"), PackageSpec(path="upstream")])
-          Pkg.add(["JuMP","HiGHS"])
+          Pkg.add(["JuMP","HiGHS","Flux"])
           include(joinpath(ENV["GITHUB_WORKSPACE"], "test", "test_l2o.jl"))

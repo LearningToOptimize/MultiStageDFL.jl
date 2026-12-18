@@ -117,9 +117,44 @@ adjoint matrices and weight updates then use device arrays. Julia constructs
 the model and schedules work from the host, and scalar losses and solver
 status are observed there. For direct inspection, `solve_batched_barrier`
 returns host arrays by default. Set `device_output=true` for backend-native
-primal and objective arrays. Offline labeling, support-loss LPs, DiffOpt and
+primal and objective arrays. Offline labeling, FY and SPO+ planning LPs, DiffOpt and
 evaluation through the user-supplied JuMP models use the host. The package has
 no separate MadIPM or BatchNLPKernels solver dispatch.
+
+## Residual-support training
+
+Use one column per context and observed scenario. Each row of `Ξ` follows the
+declaration order of `problem.θ_plan`. The constructor extracts the fixed
+coefficients and the affine RHS map once. Rebuild the method if the planning
+model changes. The assessment model is used for evaluation. The bound assumes
+that its realized costs agree with the extracted fixed-recourse LP.
+
+```julia
+method = ResidualSupportDFL(problem)
+train_dfl!(nn, problem, X, Ξ, method; epochs=20, batch_size=16)
+loss = residual_support_loss(method, nn(X), Ξ)
+```
+
+For one column the joint LP has equality matrix and RHS
+```math
+E=\begin{bmatrix}A&0&0\\ T&W&0\\ 0&0&W\end{bmatrix},
+\qquad d=(b,\ h_0+H\theta,\ H(\xi-\theta)).
+```
+Its variables are the first-stage decision, planned recourse and signed-error
+recourse, all nonnegative. Its objective coefficients are `[c; q; q]`.
+The implementation solves its dual, maximizing `dot(d, π)` subject to
+`E'π ≤ [c; q; q]`. The last two row blocks of `π` are the two support
+multipliers. The CPU method reuses a HiGHS model across samples. The GPU
+extension constructs one batched ExaModels dual LP per update and solves it
+with MadNLP. The training objective is the original LP value. The interior-point
+solver approximates its optimum to its numerical stopping tolerance.
+
+On CUDA load `CUDA, CuMadNLP, ExaModels, MadNLP, KernelAbstractions`. On
+Metal load `Metal, MtlMadNLP, ExaModels, MadNLP, KernelAbstractions` and use
+Float32. With `nn`, `X` and `Ξ` on the device, use the same calls above with
+`ResidualSupportDFL(problem; backend=get_backend(X))`. Forecasts, scenario
+columns, dual solutions, subgradients and Flux updates stay on the device.
+Model construction, solver control and scalar reporting use the host.
 
 ## LearningToOptimize integration
 
@@ -128,3 +163,9 @@ Loading both packages enables
 corresponds to one planning parameter and each column to one instance. The
 iterator uses the existing planning model. The optional integration test exercises
 this adapter against LearningToOptimize and its L2OCore subpackage.
+
+For residual-support training, a parameter iterator can supply the realized
+scenarios directly. Pass `train_dfl!(nn, problem, X, iterator, method; epochs=20)`.
+Context columns must follow `iterator.ids` order. This overload reads the stored
+parameter values, orders rows by `problem.θ_plan` and transfers the matrix to
+the context device once. Iterator solve hooks do not participate in training.

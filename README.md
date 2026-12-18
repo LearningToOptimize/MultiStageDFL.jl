@@ -5,6 +5,7 @@ its decision under realized uncertainty. Models use one column per sample.
 
 | Method | Forecast and training objective |
 |---|---|
+| `ResidualSupportDFL(problem)` | RHS forecasts from raw context–scenario pairs, with a signed-error recourse LP and batched CPU or GPU training |
 | `FenchelYoungDFL()` | RHS predictions and a convex dual-support loss with offline contextual SAA targets |
 | `SPOPlusDFL()` | Direct recourse costs on a fixed feasible set, with a reflected-cost LP and normalized SPO+ loss |
 | `ExactDiffOptDFL()` | Realized downstream cost differentiated through the planner with DiffOpt |
@@ -17,6 +18,9 @@ Start with the [executable inventory example](docs/src/index.md). The
 solver requirements, multi-stage trajectory semantics and optional ExaModels
 batch solves. Its [GPU training section](docs/src/implementation.md#gpu-training)
 shows how to use a differentiable device assessment with CUDA or Metal.
+The [held-out inventory results](docs/src/theory.md#held-out-inventory-results) compare
+decision regret and training time on the same split. The
+[comparison script](examples/residual_support_comparison.jl) reproduces the experiment.
 Dataset generation uses a shared first-stage decision across
 nearest neighbors.
 
