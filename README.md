@@ -21,6 +21,8 @@ shows how to use a differentiable device assessment with CUDA or Metal.
 The [held-out inventory results](docs/src/theory.md#held-out-inventory-results) compare
 decision regret and training time on the same split. The
 [comparison script](examples/residual_support_comparison.jl) reproduces the experiment.
+The [regularized policy options](docs/src/implementation.md#choosing-the-regularized-policy)
+cover matched training costs, terminal regularization at inference, and full synthetic RHS or cost forecasts.
 Dataset generation uses a shared first-stage decision across
 nearest neighbors.
 
@@ -30,3 +32,5 @@ DFL_SMOKE_TEST=true julia --project=. examples/run_all_benchmarks.jl
 ```
 
 See [Contributing](CONTRIBUTING.md) for formatting, documentation and extension checks.
+
+The [rolling-window tutorial](docs/src/rolling.md) compares forecast-dual, residual-cascade, and TS-DDR updates on the same inventory records and evaluates all three with DecisionRules.

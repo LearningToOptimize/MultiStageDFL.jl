@@ -14,6 +14,7 @@ function solve_batched_exa_barrier(
     target::Symbol=:h,
     backend=CPU(),
     device_output=false,
+    coupling_duals=false,
 )
     m1, n1 = size(mats.A)
     m2, n2 = size(mats.W)
@@ -60,7 +61,7 @@ function solve_batched_exa_barrier(
         )
     end
 
-    core, _ = ExaModels.add_con(
+    core, coupling = ExaModels.add_con(
         core,
         (
             ExaModels.exa_sum(k -> W_data[i, k] * y[k, b], 1:n2) +
@@ -83,6 +84,11 @@ function solve_batched_exa_barrier(
         sum(Q_batch .* (y_sol .+ to_solver(mats.y_shift)); dims=1) .-
         weight .* (sum(log.(z_sol); dims=1) .+ sum(log.(y_sol); dims=1)),
     )
+    if coupling_duals
+        λ = -copy(ExaModels.multipliers(res, coupling))
+        device_output && return z_sol, y_sol, objective_values, λ
+        return Array(z_sol), Array(y_sol), Array(objective_values), Array(λ)
+    end
     device_output && return z_sol, y_sol, objective_values
     return Array(z_sol), Array(y_sol), Array(objective_values)
 end
@@ -94,9 +100,16 @@ function MultiStageDFL.solve_batched_barrier(
     target::Symbol,
     backend::KernelAbstractions.Backend;
     device_output=false,
+    coupling_duals=false,
 )
     return solve_batched_exa_barrier(
-        mats, Θ_hat, μ; target=target, backend=backend, device_output=device_output
+        mats,
+        Θ_hat,
+        μ;
+        target=target,
+        backend=backend,
+        device_output=device_output,
+        coupling_duals=coupling_duals,
     )
 end
 

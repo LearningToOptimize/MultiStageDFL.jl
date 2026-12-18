@@ -28,6 +28,10 @@ using MultiStageDFL, LearningToOptimize, JuMP, HiGHS, Flux, Test
     scenarios = Float32[3 3 3]
     X = ones(Float32, 1, 3)
     iter = LearningToOptimize.ProblemIterator(problem, scenarios)
+    chronological = LearningToOptimize.ProblemIterator(problem, Float32[3 1 2])
+    windows = collect(rolling_windows(chronological, 1; context=[h], rhs=[h], columns=[2, 3, 1]))
+    @test last(windows).history[end].context == [2]
+    @test last(windows).future[1].rhs == [3]
     nn = Flux.Dense(zeros(Float32, 1, 1), Float32[2])
     direct = deepcopy(nn)
     method = ResidualSupportDFL(problem)

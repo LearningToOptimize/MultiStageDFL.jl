@@ -1,13 +1,17 @@
 """
-    extract_standard_form(prob; target=:h)
+    extract_standard_form(prob; target=:h, full_forecast=false, reference=nothing)
 
 Convert a continuous minimization LP to equality form. Decision variables require a
 finite lower bound or a fixed value. Affine scalar constraints may depend affinely
 on forecast parameters. The objective may include parameter times recourse-variable
 terms. Unsupported domains and terms raise an error. The canonical decision is the
-original decision minus its stored shift.
+original decision minus its stored shift. With `full_forecast=true`, the network
+supplies the entire selected canonical RHS or recourse-cost block (or both).
+Use `reference` in physical parameter order to freeze a varying complementary block.
 """
-function extract_standard_form(prob::TwoStageDFLProblem; target::Symbol=:h)
+function extract_standard_form(
+    prob::TwoStageDFLProblem; target::Symbol=:h, full_forecast::Bool=false, reference=nothing
+)
     model = prob.plan_model
     objective_sense(model) == MOI.MIN_SENSE || throw(ArgumentError("expected minimization"))
     z, y, θ = prob.z_plan, prob.y_plan, prob.θ_plan
@@ -130,8 +134,27 @@ function extract_standard_form(prob::TwoStageDFLProblem; target::Symbol=:h)
     end
     Q = vcat(Q, zeros(ms, k))
     target in (:h, :q, :hq) || throw(ArgumentError("unknown forecast target $target"))
-    target == :h && any(!iszero, Q) && throw(ArgumentError("cost parameters require :q or :hq"))
-    target == :q && any(!iszero, H) && throw(ArgumentError("RHS parameters require :h or :hq"))
+    if full_forecast
+        # Freeze the complementary block at an explicit physical scenario if it varies.
+        if reference === nothing
+            ((target == :h && any(!iszero, Q)) || (target == :q && any(!iszero, H))) &&
+                throw(ArgumentError("supply reference to freeze the complementary forecast block"))
+        else
+            length(reference) == k || throw(DimensionMismatch("reference scenario"))
+            h = h + H * reference
+            cost[(nz + 1):end] .+= (Q * reference)[1:length(y)]
+        end
+        hi = target == :q ? Int[] : collect(eachindex(h))
+        qi = target == :h ? Int[] : collect(1:size(Q, 1))
+        maps = nothing
+    else
+        isnothing(reference) || throw(ArgumentError("reference requires full_forecast=true"))
+        target == :h && any(!iszero, Q) && throw(ArgumentError("cost parameters require :q or :hq"))
+        target == :q && any(!iszero, H) && throw(ArgumentError("RHS parameters require :h or :hq"))
+        hi = findall(vec(any(!iszero, H; dims=2)))
+        qi = findall(vec(any(!iszero, Q; dims=2)))
+        maps = (H, Q)
+    end
     return StandardFormTwoStageMatrices(
         A,
         b,
@@ -140,9 +163,9 @@ function extract_standard_form(prob::TwoStageDFLProblem; target::Symbol=:h)
         W,
         h,
         [cost[(nz + 1):end]; zeros(ms)],
-        findall(vec(any(!iszero, H; dims=2))),
-        findall(vec(any(!iszero, Q; dims=2))),
-        (H, Q),
+        hi,
+        qi,
+        maps,
         [shift[1:nz]; zeros(ns)],
         [shift[(nz + 1):end]; zeros(ms)],
         offset,

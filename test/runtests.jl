@@ -112,5 +112,6 @@ end
 include("fixtures.jl")
 include("test_training.jl")
 include("test_residual.jl")
+include("test_rolling.jl")
 include("test_extension.jl")
 include("test_quality.jl")

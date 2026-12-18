@@ -56,23 +56,45 @@ function batched_barrier_loss(
     mats::Union{Nothing,StandardFormTwoStageMatrices},
     Θ_hat::AbstractMatrix,
     Ξ_real::AbstractMatrix,
-    μ::Float64,
+    μ::Float64;
+    assessment_weight=μ,
+    matched_mats=nothing,
 )
+    isfinite(assessment_weight) && assessment_weight >= 0 ||
+        throw(ArgumentError("expected a nonnegative finite assessment weight"))
     B = size(Θ_hat, 2)
     size(Ξ_real, 2) == B && B > 0 ||
         throw(DimensionMismatch("expected a realized scenario for each forecast"))
     m = ChainRulesCore.ignore_derivatives() do
         return isnothing(mats) ? extract_standard_form(prob; target=method.target) : mats
     end
+    if method.assessment === :matched && assessment_weight > 0
+        reference = ChainRulesCore.ignore_derivatives() do
+            return isnothing(matched_mats) ? _matched_matrices(prob, m) : matched_mats
+        end
+        Z = _barrier_decisions(method, m, Θ_hat, μ, length(m.c))
+        scenarios = ChainRulesCore.ignore_derivatives() do
+            return _to_device(Ξ_real, Z)
+        end
+        return eltype(Θ_hat)(
+            sum(
+                _reference_values(method.backend, reference, vcat(Z, scenarios), assessment_weight)
+            ) / B,
+        )
+    end
     nz = length(prob.z_plan)
     Z = _barrier_decisions(method, m, Θ_hat, μ, nz)
-    if isnothing(method.assessment)
+    if isnothing(method.assessment) || method.assessment === :matched
         return eltype(Θ_hat)(_jump_batch_cost(prob, Z, Ξ_real))
     end
     scenarios = ChainRulesCore.ignore_derivatives() do
         return _to_device(Ξ_real, Z)
     end
-    costs = method.assessment(Z, scenarios)
+    costs = if applicable(method.assessment, Z, scenarios, assessment_weight)
+        method.assessment(Z, scenarios, assessment_weight)
+    else
+        method.assessment(Z, scenarios)
+    end
     size(costs) == (B,) || throw(DimensionMismatch("assessment must return one cost per column"))
     return eltype(Θ_hat)(sum(costs) / B)
 end
@@ -84,7 +106,11 @@ Solves each barrier problem independently with Clarabel. This fallback is used
 when no accelerator-specific batched extension is loaded.
 """
 function _cpu_fallback_batched_barrier(
-    mats::StandardFormTwoStageMatrices, Θ_batch::AbstractMatrix, μ::Float64, target::Symbol
+    mats::StandardFormTwoStageMatrices,
+    Θ_batch::AbstractMatrix,
+    μ::Float64,
+    target::Symbol;
+    coupling_duals=false,
 )
     Θ_cpu = Float64.(Array(Θ_batch))
     B = size(Θ_cpu, 2)
@@ -94,6 +120,7 @@ function _cpu_fallback_batched_barrier(
     Y_hat = zeros(Float64, n_y, B)
     objective_values = zeros(Float64, B)
 
+    multipliers = coupling_duals ? zeros(length(mats.h_base), B) : nothing
     μ > 0 || throw(DomainError(μ, "expected positive barrier weight"))
     h0, q0, H, Q = _forecast_maps(mats, target, size(Θ_cpu, 1))
     for b in 1:B
@@ -110,12 +137,13 @@ function _cpu_fallback_batched_barrier(
 
         h = h0 + H * Θ_cpu[:, b]
         q = q0 + Q * Θ_cpu[:, b]
-        @constraint(model, mats.W * y + mats.T * z .== h)
+        rows = @constraint(model, mats.W * y + mats.T * z .== h)
         @constraint(model, [j = 1:n_z], [tz[j], 1.0, z[j]] in MOI.ExponentialCone())
         @constraint(model, [k = 1:n_y], [ty[k], 1.0, y[k]] in MOI.ExponentialCone())
         @objective(model, Min, dot(mats.c, z) + dot(q, y) - μ * (sum(tz) + sum(ty)))
 
         _solve_checked!(model)
+        coupling_duals && (multipliers[:, b] .= dual.(rows))
         Z_hat[:, b] .= value.(z)
         Y_hat[:, b] .= value.(y)
         objective_values[b] =
@@ -125,6 +153,7 @@ function _cpu_fallback_batched_barrier(
             dot(q, mats.y_shift)
     end
 
+    coupling_duals && return Z_hat, Y_hat, objective_values, multipliers
     return Z_hat, Y_hat, objective_values
 end
 
@@ -141,13 +170,14 @@ function solve_batched_barrier(
     target::Symbol,
     backend;
     device_output=false,
+    coupling_duals=false,
 )
     backend isa CPU || throw(
         ArgumentError(
             "load ExaModels, MadNLP and the solver package for the requested accelerator"
         ),
     )
-    return _cpu_fallback_batched_barrier(mats, Θ_batch, μ, target)
+    return _cpu_fallback_batched_barrier(mats, Θ_batch, μ, target; coupling_duals)
 end
 
 # Only JuMP assessment consumes host decisions. Snapshot its parameter duals
@@ -204,4 +234,50 @@ function ChainRulesCore.rrule(::typeof(_barrier_decisions), method, m, Θ, μ, n
         NoTangent()
     end
     return Z, decisions_pullback
+end
+
+# Fix every planned first-stage coordinate, including canonical slacks. Keeping
+# its barrier in the realized solve also includes its contribution to the envelope.
+function _matched_matrices(prob, plan)
+    m = extract_standard_form(prob; target=:hq)
+    m.A == plan.A && m.b == plan.b && m.z_shift == plan.z_shift || throw(
+        ArgumentError("matched assessment requires the same canonical first-stage coordinates")
+    )
+    n = length(m.c)
+    h, q, H, Q = _forecast_maps(m, :hq, length(prob.θ_plan))
+    identity = Matrix{Float64}(I, n, n)
+    return StandardFormTwoStageMatrices(
+        zeros(0, n),
+        Float64[],
+        m.c,
+        [identity; m.T],
+        [zeros(n, length(q)); m.W],
+        [-m.z_shift; h],
+        q,
+        Int[],
+        Int[],
+        ([identity zeros(n, size(H, 2)); zeros(length(h), n) H], [zeros(length(q), n) Q]),
+        m.z_shift,
+        m.y_shift,
+        m.objective_constant,
+    )
+end
+
+function _reference_values(backend, m, θ, μ)
+    return solve_batched_barrier(m, θ, μ, :hq, backend; device_output=true)[3]
+end
+
+function ChainRulesCore.rrule(::typeof(_reference_values), backend, m, θ, μ)
+    _, y, values, λ = solve_batched_barrier(
+        m, θ, μ, :hq, backend; device_output=true, coupling_duals=true
+    )
+    _, _, H, Q = _forecast_maps(m, :hq, size(θ, 1))
+    gradient = _to_device(H, y)' * λ + _to_device(Q, y)' * (y .+ _to_device(m.y_shift, y))
+    function pullback(seed)
+        Δ = ChainRulesCore.unthunk(seed)
+        return NoTangent(),
+        NoTangent(), NoTangent(), _to_device(gradient .* transpose(Δ), θ),
+        NoTangent()
+    end
+    return values, pullback
 end

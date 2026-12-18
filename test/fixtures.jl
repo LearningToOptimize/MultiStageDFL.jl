@@ -69,3 +69,31 @@ function residual_fixture()
     @objective(model, Min, 4 + z + 3shortage)
     return wrap_plan(model, z, [shortage, spill], [h], [row])
 end
+
+function matched_fixture()
+    plan = Model(HiGHS.Optimizer)
+    set_silent(plan)
+    @variable(plan, z >= 1)
+    @variable(plan, y >= 1)
+    @variable(plan, h in Parameter(1.0))
+    row = @constraint(plan, z + y == 2 + h)
+    @objective(plan, Min, z + y)
+    assess = Model(HiGHS.Optimizer)
+    set_silent(assess)
+    @variable(assess, s in Parameter(1.0))
+    @variable(assess, d in Parameter(1.0))
+    @variable(assess, v >= 1)
+    @constraint(assess, s + v == 2 + d)
+    @objective(assess, Min, v)
+    return TwoStageDFLProblem(;
+        plan_model=plan,
+        z_plan=[z],
+        y_plan=[y],
+        θ_plan=[h],
+        h_plan_cons=[row],
+        assess_model=assess,
+        z_assess=[s],
+        ξ_assess=[d],
+        first_stage_cost=[1.0],
+    )
+end

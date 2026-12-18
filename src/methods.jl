@@ -214,6 +214,10 @@ Train with positive log-barrier planning and realized-cost assessment. Use targe
 `:h`, `:q`, or `:hq` (joint forecast). Columns are independent batch samples.
 An optional differentiable assessment(Z, Ξ) returns a vector of total realized
 costs, including first-stage costs, for the columns of original decisions and scenarios.
+A three-argument assessment also receives the current objective regularization
+weight. With `assessment=:matched`, re-solve realized recourse with the same
+canonical log barrier on the planning device. This mode assumes the physical
+recourse is the original parameterized planning LP with its first stage fixed.
 """
 struct BatchedBarrierDFL{B,F} <: AbstractDFLMethod
     schedule::Vector{Float64}

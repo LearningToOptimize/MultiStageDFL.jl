@@ -72,6 +72,20 @@ jobs:
             julia --project=. "examples/${example}.jl"
           done
 
+  rolling:
+    name: Rolling-window DecisionRules benchmark
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1.12'
+      - uses: julia-actions/cache@v3
+      - name: Exercise all three training and evaluation paths
+        run: |
+          julia --project=examples/rolling_inventory -e 'using Pkg; Pkg.instantiate()'
+          julia --project=examples/rolling_inventory test/test_rolling_benchmark.jl
+
   l2o:
     name: LearningToOptimize integration
     runs-on: ubuntu-latest

@@ -103,11 +103,11 @@ t_train = @elapsed train_multistage_dfl!(
 println("4-stage Fenchel-Young training finished in $(round(t_train, digits=2))s!")
 
 # ==============================================================================
-# 4. Evaluate Out-of-Sample Trajectory Cost vs. Clairvoyant Oracle
+# 4. First-storage diagnostic. Later controls use the realized suffix.
 # ==============================================================================
-function evaluate_multistage_cost(nn, prob, X_s, H_true)
+function first_storage_gap(nn, prob, X_s, H_true)
     n_test = size(X_s, 2)
-    regrets = Float64[]
+    gaps = Float64[]
     for i in 1:n_test
         # 1. Predict future inflow trajectory ĥ_{2:T} and induce first-stage z_1
         h_pred = reshape(Array(nn(X_s[:, i:i])), 1, T_STAGES - 1)
@@ -123,19 +123,17 @@ function evaluate_multistage_cost(nn, prob, X_s, H_true)
         # 3. Clairvoyant optimal cost on H_true[:, :, i]
         _, _, cost_oracle = solve_multistage_plan!(prob, H_true[:, :, i])
 
-        push!(regrets, 100.0 * (cost_hat - cost_oracle) / abs(cost_oracle))
+        push!(gaps, 100.0 * (cost_hat - cost_oracle) / abs(cost_oracle))
     end
-    return mean(regrets), std(regrets) / sqrt(n_test)
+    return mean(gaps), std(gaps) / sqrt(n_test)
 end
 
-mean_reg, se_reg = evaluate_multistage_cost(nn, ms_prob, X_te_s, H_te)
+mean_gap, se_gap = first_storage_gap(nn, ms_prob, X_te_s, H_te)
 println(
-    "4-Stage Out-of-Sample Relative Regret: $(round(mean_reg, digits=3))% (± $(round(se_reg, digits=3))%)",
+    "First-storage cost gap with perfect-information continuation: $(round(mean_gap, digits=3))% (± $(round(se_gap, digits=3))%)",
 )
 
 # Compare the learned policy with a context-independent forecast fitted on training data.
 constant_inflow = dropdims(mean(H_tr; dims=3); dims=3)
-baseline_reg, baseline_se = evaluate_multistage_cost(
-    _ -> vec(constant_inflow), ms_prob, X_te_s, H_te
-)
-println("Constant mean-inflow forecast: $baseline_reg% (± $baseline_se%)")
+baseline_gap, baseline_se = first_storage_gap(_ -> vec(constant_inflow), ms_prob, X_te_s, H_te)
+println("Constant mean-inflow forecast: $baseline_gap% (± $baseline_se%)")

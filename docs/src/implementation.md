@@ -84,7 +84,65 @@ first-stage coordinates before assessment.
   context. Its hydro example fixes first-stage storage and reoptimizes the
   remaining trajectory with realized inflows. Its metric is a perfect-information
   continuation benchmark. A constant-forecast baseline is reported alongside
-  learned forecasts.
+  learned forecasts. The [rolling-window tutorial](rolling.md) evaluates full
+  policies with the DecisionRules stage-wise simulator.
+
+## Choosing the regularized policy
+
+Three choices can be made independently. The reference experiments retain the
+terminal solver coefficient at deployment and evaluate the original physical
+cost. Their homotopy protocol uses matched objectives during continuation,
+followed by physical-cost fine-tuning. The package exposes the corresponding
+policy choices. Reproducing a table also requires its data, output maps,
+learning rates and schedule. [Training protocol and inference ablation, Appendices C.3–C.4](https://openreview.net/pdf?id=dPKq7jP43J)
+
+| Choice | Existing default | Option |
+|---|---|---|
+| Training objective | Physical cost at the regularized decision | `BatchedBarrierDFL(assessment=:matched)` prices realized recourse at the current log-barrier weight. |
+| Deployment | Solve the supplied JuMP planner | Pass `method` to `predict_policy` or `evaluate_regret` to deploy with the terminal planning weight. |
+| Synthetic coordinates | Network outputs the declared planning parameters | `extract_standard_form(problem; target, full_forecast=true)` supplies a direct map over every canonical coupling RHS or every recourse cost, including slack coordinates. |
+
+For example, with fixed physical technology, use a network with
+`length(mats.h_base)` outputs and a map that keeps its forecasts admissible:
+
+```julia
+mats = extract_standard_form(problem; target=:h, full_forecast=true)
+method = BatchedBarrierDFL(; target=:h, schedule=[0.1, 0.01], assessment=:matched)
+train_dfl!(nn, problem, X, Ξ, method; mats, epochs=10, finetune_epochs=2)
+z = predict_policy(nn, problem, x; method, mats)
+regret, se = evaluate_regret(nn, problem, X_test, eval_scenarios, oracle_costs; method, mats)
+```
+
+Here the first eight epochs share the two continuation weights. The last two
+retain the same Adam state and terminal planner weight but use the physical
+JuMP assessment. Regret uses the physical assessment, including when the
+deployed decision comes from a regularized solver. For an exact-LP comparison
+with full synthetic coordinates, the comparison LP must accept that same full
+forecast; the original restricted POI parameter vector can have a different size.
+
+In matched mode the realized LP is built from `problem.plan_model` at the
+**observed** physical parameters, with every canonical first-stage variable
+fixed at its planned value. Use this mode when that LP represents actual
+recourse. A different physical technology, including a random recourse matrix,
+requires a separate assessment. A differentiable `assessment(Z, Ξ, weight)` can
+implement the realized solve explicitly on the device and receives zero during
+fine-tuning. A two-argument callback retains its original behavior. For a JuMP
+assessment with its own smoothing parameter, pass `assessment_reg_param` to
+`train_dfl!`. Define the full penalty in the assessment model, including the
+first-stage term, and initialize its weight to zero for physical evaluation.
+The trainer restores this parameter on exit. A log barrier modeled with strict
+domain constraints may require a separate physical assessment to evaluate
+boundary solutions at zero weight.
+
+The synthetic map leaves the observation data in their physical coordinate
+order. For full `:q` with a varying physical RHS, pass, for example,
+`reference=vec(mean(Ξ_train; dims=2))` to freeze that RHS at the training
+reference; the same rule applies to full `:h` with varying physical costs.
+For `:hq` the outputs are the full RHS followed by the full cost vector.
+Select output domains so each synthetic plan is strictly feasible and bounded.
+A full vector is a sufficient source of directions for the representability
+construction under its hypotheses. A smaller map can also work if it reaches
+the required optimality certificate.
 
 ## GPU training
 

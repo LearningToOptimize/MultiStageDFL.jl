@@ -7,6 +7,7 @@ makedocs(;
     format=Documenter.HTML(; edit_link="main", prettyurls=get(ENV, "CI", nothing) == "true"),
     pages=[
         "Home" => "index.md",
+        "Learning from rolling windows" => "rolling.md",
         "API Reference" => "api.md",
         "Mathematical Theory" => "theory.md",
         "Architecture & Implementation" => "implementation.md",

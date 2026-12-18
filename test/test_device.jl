@@ -85,6 +85,22 @@ function test_device_training(device, ::Type{T}, tol) where {T}
     @test KernelAbstractions.get_backend(inventory_nn.weight) == backend
     @test all(Array(inventory_nn(features_r)) .> 2)
 
+    p = matched_fixture()
+    matched = BatchedBarrierDFL(; schedule=[0.25], backend, assessment=:matched)
+    mm = extract_standard_form(p; target=:h, full_forecast=true)
+    ξ = device(T[3 3])
+    # z=1+u/2 and y_real=1+ξ-u/2. The barrier acts on the shifted variables.
+    objective(u) = MultiStageDFL.batched_barrier_loss(matched, p, mm, u, ξ, 0.25)
+    @test objective(X) ≈ 5 - 0.25log(2) atol = tol
+    adj = only(Flux.gradient(objective, X))
+    @test KernelAbstractions.get_backend(adj) == backend
+    @test Array(adj) ≈ [-0.03125 0.03125] atol = tol
+    deployed = predict_policy(identity, p, device(T[2]); method=matched, mats=mm)
+    @test KernelAbstractions.get_backend(deployed) == backend
+    @test Array(deployed) ≈ [2] atol = tol
+    @test MultiStageDFL.batched_barrier_loss(matched, p, mm, X, ξ, 0.25; assessment_weight=0.0) ≈ 5 atol =
+        tol
+
     # Joint parameters are direct (h,q). At c=q=1 the two shares are
     # equal, and dz/dq = (h/2)^2 / (2μ).
     joint_m = StandardFormTwoStageMatrices(

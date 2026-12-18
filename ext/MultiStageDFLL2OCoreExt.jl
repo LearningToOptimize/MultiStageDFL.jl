@@ -34,4 +34,17 @@ function MultiStageDFL.train_dfl!(
     )
 end
 
+# Column indices are supplied in chronological order for one record. Instance IDs
+# identify optimization problems; they do not encode trajectory boundaries.
+function MultiStageDFL.rolling_windows(
+    iterator::LearningToOptimize.ProblemIterator, H::Integer; context, rhs, columns
+)
+    path = [
+        (;
+            context=[iterator.pairs[p][i] for p in context], rhs=[iterator.pairs[p][i] for p in rhs]
+        ) for i in columns
+    ]
+    return MultiStageDFL.rolling_windows(path, H)
+end
+
 end # module

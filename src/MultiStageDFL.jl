@@ -50,7 +50,7 @@ using ChainRulesCore: NoTangent
 using Flux: Adam, setup, update!, withgradient
 using Clarabel: Clarabel
 using KernelAbstractions: CPU, get_backend
-using LinearAlgebra: Symmetric, cholesky, dot, norm
+using LinearAlgebra: I, Symmetric, cholesky, dot, norm
 using Statistics: mean, std
 using Random: randperm
 export TwoStageDFLProblem,
@@ -66,6 +66,11 @@ export TwoStageDFLProblem,
     BatchedBarrierDFL,
     MultiStageDFLProblem,
     MultiStageDataset,
+    rolling_windows,
+    TrajectorySupport,
+    trajectory_value,
+    trajectory_plan!,
+    cascade_loss,
     build_labeled_dataset,
     solve_plan!,
     solve_assess!,
@@ -87,5 +92,6 @@ include("gpu_batch.jl")
 include("standard_form.jl")
 include("residual_support.jl")
 include("multistage.jl")
+include("rolling.jl")
 include("train.jl")
 end # module
