@@ -2,10 +2,12 @@ using Documenter
 using MultiStageDFL
 makedocs(
 sitename = "MultiStageDFL.jl",
-modules = [$MultiStageDFL],
+modules = [MultiStageDFL],
+checkdocs = :exports,
 format = Documenter.HTML(prettyurls = get(ENV, "CI", nothing) == "true"),
 pages = [
 "Home" => "index.md",
+"API Reference" => "api.md",
 "Mathematical Theory" => "theory.md",
 "Architecture & Implementation" => "implementation.md",
 ],

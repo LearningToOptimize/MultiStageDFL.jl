@@ -121,11 +121,11 @@ end
         g_z = [1.3, -0.7]
 
         vjp_h_exact = closed_form_barrier_vjp(mats, z_star, y_star, g_z, μ, :h)
-        vjp_h_fd = fd_gradient(h -> dot(g_z, solve_barrier_z(h, q_base)[1]), h_base; ε = 1e-5)
+        vjp_h_fd = fd_gradient(h -> dot(g_z, solve_barrier_z(h, q_base)[1]), h_base; ε = 1e-4)
         @test isapprox(vjp_h_exact, vjp_h_fd; atol = 2e-3)
 
         vjp_q_exact = closed_form_barrier_vjp(mats, z_star, y_star, g_z, μ, :q)
-        vjp_q_fd = fd_gradient(q -> dot(g_z, solve_barrier_z(h_base, q)[1]), q_base; ε = 1e-5)
+        vjp_q_fd = fd_gradient(q -> dot(g_z, solve_barrier_z(h_base, q)[1]), q_base; ε = 1e-4)
         @test isapprox(vjp_q_exact, vjp_q_fd; atol = 2e-3)
     end
 end

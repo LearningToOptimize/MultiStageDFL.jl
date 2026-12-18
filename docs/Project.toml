@@ -1,0 +1,7 @@
+[deps]
+Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
+MultiStageDFL = "a8f4c120-9b3e-4d1a-8f72-3c9e5b1d04a2"
+
+[compat]
+Documenter = "1"
+julia = "1.10"
