@@ -17,11 +17,21 @@ using Flux, HiGHS, JuMP, KernelAbstractions
     @variable(assess, v >= 0)
     @constraint(assess, v >= 2s)
     @objective(assess, Min, v)
-    prob = TwoStageDFLProblem(; plan_model=plan, z_plan=[z], y_plan=[y], θ_plan=[h],
-        h_plan_cons=[row], assess_model=assess, z_assess=[s], ξ_assess=[d], first_stage_cost=[1.0])
+    prob = TwoStageDFLProblem(;
+        plan_model = plan,
+        z_plan = [z],
+        y_plan = [y],
+        θ_plan = [h],
+        h_plan_cons = [row],
+        assess_model = assess,
+        z_assess = [s],
+        ξ_assess = [d],
+        first_stage_cost = [1.0],
+    )
     X = CuArray([2.0 4.0])
-    method = BatchedBarrierDFL(; backend=KernelAbstractions.get_backend(X))
-    loss(x) = MultiStageDFL.batched_barrier_loss(method, prob, nothing, x, zeros(1, 2), 0.25)
+    method = BatchedBarrierDFL(; backend = KernelAbstractions.get_backend(X))
+    loss(x) =
+        MultiStageDFL.batched_barrier_loss(method, prob, nothing, x, zeros(1, 2), 0.25)
     @test loss(X) ≈ 4.5 atol=1e-5
     grad = only(Flux.gradient(loss, X))
     @test grad isa CuArray

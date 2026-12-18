@@ -39,22 +39,25 @@ function build_labeled_dataset(
         throw(ArgumentError("dual labels require RHS-only forecasts"))
     Z_star = zeros(Float32, length(prob.z_plan), N)
     Λ_star = zeros(Float32, has_labels ? size(Ξ, 1) : 0, N)
+    count = min(k, N)
+    model = Model(() -> POI.Optimizer(HiGHS.Optimizer))
+    set_silent(model)
+    @variable(model, z[1:length(m.c)] >= 0)
+    @variable(model, y[1:length(q0), 1:count] >= 0)
+    @variable(model, rhs[i=1:length(h0), 1:count] in JuMP.Parameter(h0[i]))
+    @constraint(model, m.A * z .== m.b)
+    rows = [@constraint(model, m.T*z + m.W*y[:, s] .== rhs[:, s]) for s = 1:count]
+    @objective(model, Min, dot(m.c, z) + sum(dot(q0, y[:, s]) for s = 1:count) / count)
     for i = 1:N
         dists = [norm(X_cpu[:, i] - X_cpu[:, j]) for j = 1:N]
-        neighbors = partialsortperm(dists, 1:min(k, N))
+        neighbors = partialsortperm(dists, 1:count)
         scenarios = Ξ_cpu[:, neighbors]
         h = h0 .+ H * scenarios
         q = q0 .+ Q * scenarios
-        model = Model(HiGHS.Optimizer)
-        set_silent(model)
-        @variable(model, z[1:length(m.c)] >= 0)
-        @variable(model, y[1:length(m.q_base), 1:length(neighbors)] >= 0)
-        @constraint(model, m.A*z .== m.b)
-        rows = [
-            @constraint(model, m.T*z + m.W*y[:, s] .== h[:, s]) for
-            s in eachindex(neighbors)
-        ]
-        @objective(model, Min, dot(m.c, z) + sum(q .* y) / length(neighbors))
+        JuMP.set_parameter_value.(rhs, h)
+        for row in m.q_param_indices, sample = 1:count
+            JuMP.set_objective_coefficient(model, y[row, sample], q[row, sample] / count)
+        end
         _solve_checked!(model; duals = has_labels)
         Z_star[:, i] .= (value.(z)+m.z_shift)[1:length(prob.z_plan)]
         if has_labels

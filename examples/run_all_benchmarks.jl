@@ -151,7 +151,7 @@ function setup_resource_allocation()
         if SMOKE_TEST
             oracle_z = value.(zo)
             assessed = mean(solve_assess!(check_problem, oracle_z, d) for d in eachcol(Db))
-            @assert isapprox(assessed, oracle_costs[b, ctx]; rtol=1e-7)
+            @assert isapprox(assessed, oracle_costs[b, ctx]; rtol = 1e-7)
         end
     end
 
@@ -268,7 +268,7 @@ function setup_shipment_h()
         if SMOKE_TEST
             oracle_z = value.(zo)
             assessed = mean(solve_assess!(check_problem, oracle_z, d) for d in eachcol(Db))
-            @assert isapprox(assessed, oracle_costs[b, ctx]; rtol=1e-7)
+            @assert isapprox(assessed, oracle_costs[b, ctx]; rtol = 1e-7)
         end
     end
 
