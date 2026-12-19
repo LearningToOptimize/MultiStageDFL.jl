@@ -36,13 +36,12 @@ Exact repetition of a prefix can occur with discrete histories. With continuous
 observations it generally has probability zero. None of the updates below
 requires waiting for a duplicate history.
 
-## Tutorial 2. Three gradients on the same window
+## Tutorial 2. Two gradients on the same window
 
 Fix an origin, its observed history and its incoming stock. Let ``a`` predict
-tomorrow and ``b`` predict the day after tomorrow. Once tomorrow arrives, let
-``d`` revise the forecast for that same second day. Let ``y_1,y_2`` be the two
+tomorrow and ``b`` predict the day after tomorrow. Let ``y_1,y_2`` be the two
 future realized canonical RHS blocks. The known root RHS is suppressed below.
-Write ``J_a=D_\theta a`` for the forecast Jacobian, and similarly for ``b,d``.
+Write ``J_a=D_\theta a`` for the forecast Jacobian, and similarly for ``b``.
 
 **Rolling FY.** The minimum trajectory LP cost ``V(a,b)`` is a maximum of
 affine functions of its RHS. The slopes of a maximizing affine function are
@@ -58,34 +57,6 @@ g_\theta=J_a^\top(\lambda_1-\beta_1)+J_b^\top(\lambda_2-\beta_2).
 
 Tomorrow supplies a separate FY example. Distinct actions can share the same
 dual, so matching duals need not minimize expected operating cost.
-
-**Cascade.** Let ``\rho_j`` be the homogeneous tail LP starting at stage ``j``
-with zero incoming stock. When tomorrow arrives, the tail changes by
-``(y_1-a,d-b)``. On the final day it changes by ``y_2-d``. The value and
-the forecast gradient are
-
-```math
-\begin{aligned}
-\ell_{\rm cas} &= V(a,b)+\rho_2(y_1-a,d-b)+\rho_3(y_2-d),\\
-g_\theta &= J_a^\top(\lambda_1-\nu_1)+J_b^\top(\lambda_2-\nu_2)
-              +J_d^\top(\nu_2-\mu).
-\end{aligned}
-```
-
-Here ``(\nu_1,\nu_2)`` and ``\mu`` are the selected RHS duals of the two
-repairs. Raising ``d`` increases the middle stage's second RHS and decreases
-the final stage's RHS. This gives the difference of marginal costs multiplying
-``J_d^\top``. At any lookahead, [`cascade_loss`](@ref) solves one root plan
-and one tail repair per revision. All revisions within a window share an
-endpoint. Forecast Jacobians include recurrent memory when present. An input
-derived from an earlier learned decision also needs its state derivative.
-The benchmark forecaster uses exogenous observations.
-
-The pathwise sum bounds the fixed-window policy cost. Population calibration
-also requires finite repairs, integrability and a forecast class containing
-the optimal-policy RHS construction at each history. A restricted demand-only
-network need not meet the representability condition. The [theory](theory.md)
-gives the construction and the telescoping proof.
 
 **TS-DDR.** At stage ``j`` a rule produces a stock target ``u_j`` from the
 observations available then. Fix all targets in the coupled window LP. With
@@ -130,7 +101,7 @@ is ``o+4e+0.2s``. All decisions are nonnegative. Terminal stock has zero salvage
 value. Emergency purchases and disposal allow signed demand repairs.
 
 The methods receive the same sequence of training origins and held-out
-records. FY and cascade start with identical forecast weights. TS-DDR outputs
+records. TS-DDR outputs
 stock directly. All LPs use CPU HiGHS. Training LP counts include FY label
 generation. Reported wall times include compilation.
 
@@ -168,25 +139,22 @@ error in parentheses is for the paired fixed-window excess over the tree policy.
 | Policy | Training LP solves | Three-stage window cost | Paired excess (SE) | Continuous cost per stage |
 |---|---:|---:|---:|---:|
 | Rolling FY | 240 | 25.4093 | 9.1010 (2.1923) | 9.7349 |
-| Cascade | 600 | 16.7285 | 0.4201 (0.1135) | 4.8529 |
 | TS-DDR | 200 | 16.5858 | 0.2775 (0.1212) | 4.9296 |
 | Scenario-tree reference | — | 16.3083 | 0 | 4.7667 |
 
-TS-DDR had the smaller fixed-window cost in this run. Cascade had the smaller
-continuous cost of the two. The columns answer different questions and these
-numbers describe one training seed.
+The columns answer different questions and these numbers describe one training
+seed.
 
-To inspect the three *output* gradients before multiplication by the network
-Jacobians, run the following companion example. It prints all three losses and
+To inspect the *output* gradients before multiplication by the network
+Jacobians, run the following companion example. It prints the losses and
 gradients on the same held-fixed record and origin.
 
 ```sh
 julia --project=examples/rolling_inventory examples/rolling_inventory/gradients.jl
 ```
 
-At the example's outputs, the FY gradient in the order `(a,b,d)` is
-`(0.2,0,0)`; the cascade gives `(0.2,0,-2.8)`. FY has no term involving the
-revised forecast. Cascade has a marginal incentive to raise it. The TS-DDR
+At the example's outputs, the FY gradient with respect to `(a,b)` is
+`(0.2,0)`. The TS-DDR
 gradient `(1.2,-3.8)` prices the two outgoing stock targets; the terminal target
 is fixed at zero. The reported FY scalar can be negative because the
 target-only normalization constant is omitted; this leaves its gradient intact.

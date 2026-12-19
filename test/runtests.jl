@@ -1,5 +1,6 @@
 using Test
 using MultiStageDFL
+using MultiStageDFL: cascade_loss
 using JuMP, HiGHS, Clarabel, DiffOpt, Flux
 using LinearAlgebra, Random
 
