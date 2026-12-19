@@ -1,6 +1,5 @@
 using DecisionRules: DecisionRules
 using MultiStageDFL, JuMP, HiGHS, Flux, Random, Statistics
-using MultiStageDFL: cascade_loss
 using LinearAlgebra: dot
 
 # Stock, leftover inventory kept, regular order, emergency purchase, disposal.

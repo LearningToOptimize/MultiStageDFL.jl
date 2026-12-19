@@ -33,4 +33,4 @@ DFL_SMOKE_TEST=true julia --project=. examples/run_all_benchmarks.jl
 
 See [Contributing](CONTRIBUTING.md) for formatting, documentation and extension checks.
 
-The [rolling-window tutorial](docs/src/rolling.md) compares forecast-dual and TS-DDR updates on the same inventory records and evaluates both with DecisionRules.
+The [rolling-window tutorial](docs/src/rolling.md) compares forecast-dual, residual-cascade, and TS-DDR updates on the same inventory records and evaluates all three with DecisionRules.

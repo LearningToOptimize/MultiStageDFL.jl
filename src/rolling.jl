@@ -105,14 +105,16 @@ function ChainRulesCore.rrule(
     return result.cost, pullback
 end
 
-#     cascade_loss(problem, observed, forecasts)
-#
-# Evaluate a fixed-endpoint residual cascade on one window. `observed[j]` is the
-# realized canonical RHS block, with known initial state folded into block 1.
-# `forecasts[j]` concatenates predictions for stages `j+1:K` made with information
-# through `j`; supply exactly `K-1` forecasts. Uses one root plan and one signed
-# tail repair per revision, and differentiates each prediction through both
-# adjacent LP values. All these LPs must have finite attained values.
+"""
+    cascade_loss(problem, observed, forecasts)
+
+Evaluate a fixed-endpoint residual cascade on one window. `observed[j]` is the
+realized canonical RHS block, with known initial state folded into block 1.
+`forecasts[j]` concatenates predictions for stages `j+1:K` made with information
+through `j`; supply exactly `K-1` forecasts. Uses one root plan and one signed
+tail repair per revision, and differentiates each prediction through both
+adjacent LP values. All these LPs must have finite attained values.
+"""
 function cascade_loss(problem::TrajectorySupport, observed, forecasts)
     K = length(problem.widths)
     length(observed) == K && length(forecasts) == K - 1 ||
